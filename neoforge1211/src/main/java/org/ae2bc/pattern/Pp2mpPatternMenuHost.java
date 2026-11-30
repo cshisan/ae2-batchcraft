@@ -29,6 +29,7 @@ import net.minecraft.world.entity.player.Player;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.level.Level;
 import net.minecraft.world.phys.BlockHitResult;
+import org.ae2bc.common.utils.MinecraftHelper;
 import org.ae2bc.core.pattern.PatternBatchCount;
 import org.ae2bc.registry.component.ComponentRegistry;
 import org.jetbrains.annotations.Nullable;
@@ -219,7 +220,7 @@ public final class Pp2mpPatternMenuHost extends ItemMenuHost<Pp2mpPatternItem>
     /* 校验原绑定世界、距离和节点状态，不为菜单加载区块。 */
     @Nullable
     private IGridNode resolveActionableNode() {
-        if (this.hitResult == null || this.getPlayer().level() != this.boundLevel
+        if (this.hitResult == null || MinecraftHelper.level(this.getPlayer()).get() != this.boundLevel
                 || !this.boundLevel.isLoaded(this.hitResult.getBlockPos())) {
             return null;
         }

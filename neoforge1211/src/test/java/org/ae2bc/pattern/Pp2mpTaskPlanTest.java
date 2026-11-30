@@ -107,6 +107,16 @@ class Pp2mpTaskPlanTest {
     }
 
     @Test
+    void incompleteBatchCannotPartiallyDeductEarlierSlots() {
+        Pp2mpTaskPlan.InputTemplate template = new Pp2mpTaskPlan.InputTemplate(
+                Pp2mpTaskPlanTest.vanilla(2, 2, 1));
+        KeyCounter[] remaining = Pp2mpTaskPlanTest.inputs(4, 1);
+        Map<AEKey, Long> before = Pp2mpTaskPlan.amounts(remaining);
+        Assertions.assertThrows(IllegalArgumentException.class, () -> template.deduct(remaining));
+        Assertions.assertEquals(before, Pp2mpTaskPlan.amounts(remaining));
+    }
+
+    @Test
     void ecoStyleMergedVanillaPatternIsSplitIntoOriginalRecipes() {
         IPatternDetails base = Pp2mpTaskPlanTest.vanilla(2, 2, 1);
         IPatternDetails merged = new ScaledPattern(base, 64);
@@ -116,7 +126,7 @@ class Pp2mpTaskPlanTest {
         IPatternDetails single = Pp2mpTaskPlan.restore(plan.pattern(), null);
         Assertions.assertEquals(1, single.getPrimaryOutput().amount());
         Assertions.assertEquals(Pp2mpTaskPlan.amounts(Pp2mpTaskPlanTest.inputs(2, 2)),
-                Pp2mpTaskPlan.amounts(Pp2mpTaskPlan.nextInputs(single, plan.inputs())));
+                Pp2mpTaskPlan.amounts(new Pp2mpTaskPlan.InputTemplate(single).offer(plan.inputs())));
         Assertions.assertEquals(128, received[0].get(AEItemKey.of(Items.STONE)));
     }
 
@@ -273,7 +283,7 @@ class Pp2mpTaskPlanTest {
         Pp2mpTaskPlan plan = Pp2mpTaskPlan.resolve(new ScaledPattern(base, 10), received, null);
         AEProcessingPattern single = Pp2mpTaskPlan.processing(Pp2mpTaskPlan.restore(plan.pattern(), null));
         List<Pp2mpPatternSlotMapper.SlotInput> slots = Pp2mpPatternSlotMapper.map(
-                single, Pp2mpTaskPlan.nextInputs(single, plan.inputs()));
+                single, new Pp2mpTaskPlan.InputTemplate(single).offer(plan.inputs()));
         Assertions.assertNotNull(slots);
         Assertions.assertEquals(List.of(
                 new Pp2mpPatternSlotMapper.SlotInput(0, new GenericStack(stone, 2)),
@@ -293,8 +303,8 @@ class Pp2mpTaskPlanTest {
                 new ScaledPattern(PatternTestSupport.processing(encoded), 100), received, null);
         Assertions.assertEquals(100, plan.totalUnits());
         Assertions.assertEquals(Map.of(AEItemKey.of(Items.STONE), 2L, water, 1000L),
-                Pp2mpTaskPlan.amounts(Pp2mpTaskPlan.nextInputs(
-                        Pp2mpTaskPlan.restore(plan.pattern(), null), plan.inputs())));
+                Pp2mpTaskPlan.amounts(new Pp2mpTaskPlan.InputTemplate(
+                        Pp2mpTaskPlan.restore(plan.pattern(), null)).offer(plan.inputs())));
     }
 
     @Test

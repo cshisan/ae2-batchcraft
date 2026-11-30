@@ -390,9 +390,4 @@ public record Pp2mpTaskPlan(IPatternDetails details, KeyCounter[] inputs, long t
         }
         return result;
     }
-
-    /* 只读取剩余资源生成下一批，收到端点确认前不扣账。 */
-    public static KeyCounter[] nextInputs(IPatternDetails single, KeyCounter[] remaining) {
-        return new InputTemplate(single).offer(remaining);
-    }
 }

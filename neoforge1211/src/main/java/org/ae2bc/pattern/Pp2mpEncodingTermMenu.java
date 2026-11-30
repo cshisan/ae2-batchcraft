@@ -39,6 +39,7 @@ import org.jspecify.annotations.NonNull;
 import org.jspecify.annotations.Nullable;
 
 import java.util.List;
+import java.util.Objects;
 
 public final class Pp2mpEncodingTermMenu extends PatternEncodingTermMenu {
     public static final MenuType<Pp2mpEncodingTermMenu> TYPE = MenuTypeBuilder
@@ -280,7 +281,7 @@ public final class Pp2mpEncodingTermMenu extends PatternEncodingTermMenu {
 
     /* 不查询离线编码时不可用的转换器、机器或网络，仅校验样板本身。 */
     private @Nullable String validateEncoding(List<GenericStack> inputs, List<GenericStack> outputs) {
-        if (inputs.stream().allMatch(stack -> stack == null)) {
+        if (inputs.stream().allMatch(Objects::isNull)) {
             return "missing_input";
         }
         GenericStack firstOutput = outputs.getFirst();

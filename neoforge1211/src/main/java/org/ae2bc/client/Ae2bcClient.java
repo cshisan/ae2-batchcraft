@@ -112,14 +112,14 @@ public final class Ae2bcClient {
         event.<Pp2mpUnitOutputTypePortMenu, Pp2mpUnitOutputTypeScreen>register(
                 Pp2mpUnitOutputTypePortMenu.TYPE,
                 (menu, inventory, title) -> new Pp2mpUnitOutputTypeScreen(
-                        menu, inventory, title, StyleManager.loadStyleDoc("/screens/ae2_batchcraft/pp2mp_unit_port_output_type.json")
+                        menu, inventory, StyleManager.loadStyleDoc("/screens/ae2_batchcraft/pp2mp_unit_port_output_type.json")
                 )
         );
         // 输入型单元端口
         event.<Pp2mpUnitInputTypePortMenu, Pp2mpUnitInputTypeScreen>register(
                 Pp2mpUnitInputTypePortMenu.TYPE,
                 (menu, inventory, title) -> new Pp2mpUnitInputTypeScreen(
-                        menu, inventory, title, StyleManager.loadStyleDoc("/screens/ae2_batchcraft/pp2mp_unit_port_input_type.json")
+                        menu, inventory, StyleManager.loadStyleDoc("/screens/ae2_batchcraft/pp2mp_unit_port_input_type.json")
                 )
         );
 

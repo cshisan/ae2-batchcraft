@@ -41,9 +41,9 @@ class TransferRegressionTest {
         }, () -> {
         });
         input.setBatchTask(plan.pattern(), plan.inputs(), plan.totalUnits(), UUID.randomUUID());
-        KeyCounter[] batch = Pp2mpTaskPlan.nextInputs(
-                Pp2mpTaskPlan.restore(plan.pattern(), null), input.getBatchInputs());
-        Map<AEKey, Long> pending = Pp2mpTaskPlan.amounts(batch);
+        Pp2mpTaskPlan.InputTemplate template = new Pp2mpTaskPlan.InputTemplate(
+                Pp2mpTaskPlan.restore(plan.pattern(), null));
+        Map<AEKey, Long> pending = Pp2mpTaskPlan.amounts(template.offer(input.getBatchInputs()));
         Map<AEKey, Long> machine = new LinkedHashMap<>();
         MEStorage storage = new MEStorage() {
             @Override
@@ -62,7 +62,7 @@ class TransferRegressionTest {
             }
         };
         input.setBatchInFlight("endpoint", 1, 0);
-        input.commitBatchInputs(batch);
+        input.commitBatchInputs(template);
         input.clearBatchInFlight();
         Assertions.assertTrue(Pp2mpSendTarget.drainPending(
                 pending, Map.of(AEKeyType.items(), storage), IActionSource.empty(), () -> {

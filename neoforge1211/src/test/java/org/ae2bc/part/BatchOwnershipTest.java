@@ -56,9 +56,9 @@ class BatchOwnershipTest {
         Pp2mpInputData input = BatchOwnershipTest.input(64);
         IPatternDetails pattern = Pp2mpTaskPlan.restore(input.getBatchPattern(), null);
         input.setBatchInFlight(BatchOwnershipTest.ENDPOINT_ID, 1, 0);
-        KeyCounter[] batch = Pp2mpTaskPlan.nextInputs(pattern, input.getBatchInputs());
-        input.commitBatchInputs(batch);
-        input.commitBatchInputs(batch);
+        Pp2mpTaskPlan.InputTemplate template = new Pp2mpTaskPlan.InputTemplate(pattern);
+        input.commitBatchInputs(template);
+        input.commitBatchInputs(template);
         Assertions.assertEquals(63, input.getBatchRemainingUnits());
         Assertions.assertEquals(Map.of(AEItemKey.of(Items.STONE), 126L),
                 Pp2mpTaskPlan.amounts(input.getBatchInputs()));
@@ -74,8 +74,8 @@ class BatchOwnershipTest {
     void lastCommittedBatchSurvivesReloadUntilReceiptIsAcknowledged() {
         Pp2mpInputData input = BatchOwnershipTest.input(1);
         input.setBatchInFlight(BatchOwnershipTest.ENDPOINT_ID, 1, 0);
-        input.commitBatchInputs(Pp2mpTaskPlan.nextInputs(
-                Pp2mpTaskPlan.restore(input.getBatchPattern(), null), input.getBatchInputs()));
+        input.commitBatchInputs(new Pp2mpTaskPlan.InputTemplate(
+                Pp2mpTaskPlan.restore(input.getBatchPattern(), null)));
         Pp2mpInputData restored = BatchOwnershipTest.reload(input);
         Assertions.assertTrue(restored.hasBatchTask());
         Assertions.assertEquals(0, restored.getBatchRemainingUnits());
@@ -88,8 +88,8 @@ class BatchOwnershipTest {
         Pp2mpInputData input = BatchOwnershipTest.input(4);
         input.setBatchInFlight(BatchOwnershipTest.ENDPOINT_ID, 1, 0);
         Assertions.assertThrows(IllegalStateException.class, input::recoverBatchInputs);
-        input.commitBatchInputs(Pp2mpTaskPlan.nextInputs(
-                Pp2mpTaskPlan.restore(input.getBatchPattern(), null), input.getBatchInputs()));
+        input.commitBatchInputs(new Pp2mpTaskPlan.InputTemplate(
+                Pp2mpTaskPlan.restore(input.getBatchPattern(), null)));
         input.clearBatchInFlight();
         input.recoverBatchInputs();
         Assertions.assertFalse(input.hasBatchTask());
@@ -138,8 +138,8 @@ class BatchOwnershipTest {
         input.setBatchInFlight(BatchOwnershipTest.ENDPOINT_ID, 1, 0);
         Assertions.assertEquals(Map.of(material, 11L), input.storedInputs(false));
         Assertions.assertEquals(Map.of(material, 9L), input.storedInputs(true));
-        input.commitBatchInputs(Pp2mpTaskPlan.nextInputs(
-                Pp2mpTaskPlan.restore(input.getBatchPattern(), null), input.getBatchInputs()));
+        input.commitBatchInputs(new Pp2mpTaskPlan.InputTemplate(
+                Pp2mpTaskPlan.restore(input.getBatchPattern(), null)));
         Assertions.assertEquals(Map.of(material, 9L), input.storedInputs(true));
         Assertions.assertEquals(Map.of(material, 9L), BatchOwnershipTest.reload(input).storedInputs(true));
         Assertions.assertEquals(3, input.getBatchRemainingUnits());

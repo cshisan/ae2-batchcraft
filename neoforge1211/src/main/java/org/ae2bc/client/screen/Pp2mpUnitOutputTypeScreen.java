@@ -27,7 +27,7 @@ public class Pp2mpUnitOutputTypeScreen extends Pp2mpFilterScreen<Pp2mpUnitOutput
     private final ScaledIconButton precheckButton;
     private Boolean displayedPrecheck;
 
-    public Pp2mpUnitOutputTypeScreen(Pp2mpUnitOutputTypePortMenu menu, Inventory playerInventory, Component title, ScreenStyle style) {
+    public Pp2mpUnitOutputTypeScreen(Pp2mpUnitOutputTypePortMenu menu, Inventory playerInventory, ScreenStyle style) {
         super(menu, playerInventory, Component.translatable(
                 "gui.ae2_batchcraft.unit_port_output_type.title",
                 Component.translatable("gui.ae2_batchcraft.unit_port."

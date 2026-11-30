@@ -111,7 +111,7 @@ public class Pp2mpPatternScreen extends PatternEncodingTermScreen<Pp2mpEncodingT
         if (Screen.hasControlDown() && Minecraft.getInstance().options.keyPickItem.matchesMouse(button)
                 && this.menu.getMode() == EncodingMode.PROCESSING) {
             Slot slot = this.getSlotUnderMouse();
-            if (slot != null && this.isPrimaryOutputSlot(slot) && slot.hasItem()) {
+            if (this.isPrimaryOutputSlot(slot) && slot.hasItem()) {
                 this.switchToScreen(new Pp2mpPatternBatchAttrScreen(this));
                 return true;
             }
@@ -193,6 +193,6 @@ public class Pp2mpPatternScreen extends PatternEncodingTermScreen<Pp2mpEncodingT
         return slot != null
                 && this.menu.getMode() == EncodingMode.PROCESSING
                 && !this.menu.getSlots(SlotSemantics.PROCESSING_OUTPUTS).isEmpty()
-                && this.menu.getSlots(SlotSemantics.PROCESSING_OUTPUTS).get(0) == slot;
+                && this.menu.getSlots(SlotSemantics.PROCESSING_OUTPUTS).getFirst() == slot;
     }
 }

@@ -376,8 +376,10 @@ public class Pp2mpInputLogic {
                 this.batchRetryTick = Long.MIN_VALUE;
             } else {
                 // 续扫会将 AE 调度间隔重置为 1；整轮退避需独立保留，不能每轮从头加速。
-                this.batchRetryDelay = Math.min(Math.max(1, TickRates.Interface.getMax()),
-                        Math.max(this.batchRetryDelay, TickRates.Interface.getMin()) + 1);
+                this.batchRetryDelay = Math.clamp(
+                        TickRates.Interface.getMax(), 1,
+                        Math.max(this.batchRetryDelay, TickRates.Interface.getMin()) + 1
+                );
                 this.batchRetryTick = tick + this.batchRetryDelay;
             }
         }

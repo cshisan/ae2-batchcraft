@@ -56,20 +56,6 @@ public abstract class AbstractPp2mpPage implements Pp2mpPage {
         return button;
     }
 
-    /* 创建带完整说明的短文案按钮。 */
-    protected final AE2Button addButton(
-            String id, Component message, Component tooltip, Runnable onPress
-    ) {
-        AE2Button button = this.addButton(id, message, onPress);
-        button.setTooltip(Tooltip.create(tooltip));
-        return button;
-    }
-
-    protected final AE2Button addButton(String id, Component message) {
-        return this.addButton(id, message, () -> {
-        });
-    }
-
     /* 注册需要在同步只读时显示当前选项的配置按钮。 */
     protected final SelectableAE2Button addSelectableButton(String id, Component message, Runnable onPress) {
         return this.addWidget(id, new SelectableAE2Button(message, onPress), SelectableAE2Button.class);

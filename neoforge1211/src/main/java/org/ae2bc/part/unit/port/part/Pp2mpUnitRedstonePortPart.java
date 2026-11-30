@@ -5,7 +5,6 @@ import appeng.util.Platform;
 import net.minecraft.core.HolderLookup;
 import net.minecraft.nbt.CompoundTag;
 import net.minecraft.world.level.Level;
-import org.ae2bc.core.unit.RedstonePortParam;
 import org.ae2bc.core.unit.UnitPortType;
 import org.ae2bc.part.unit.port.base.Pp2mpUnitPortPart;
 import org.ae2bc.part.unit.port.base.Pp2mpUnitPortPartModel;
@@ -23,11 +22,6 @@ public class Pp2mpUnitRedstonePortPart extends Pp2mpUnitPortPart {
         super.readFromNBT(data, registries);
         this.redstonePower = 0;
         this.worldStateDirty = true;
-    }
-
-    /* 根据管理器当前任务运行时间更新本端口的红石输出。 */
-    public boolean updatePower(RedstonePortParam param, long activeTicks) {
-        return this.updatePower(param == null ? 0 : param.powerAt(activeTicks));
     }
 
     /* 管理器不再持有活动任务时清除红石输出。 */

@@ -224,39 +224,13 @@ public class Pp2mpInputData implements ConfigCenter<InputConfig> {
     }
 
     /* 接收方已确认后才扣减待分发实物，提交标记保留到端点回执释放。 */
-    public void commitBatchInputs(KeyCounter[] handedOff) {
-        if (this.batchInFlightCommitted) {
-            return;
-        }
-        for (int slot = 0; slot < handedOff.length; slot++) {
-            if (handedOff[slot] != null) {
-                for (Object2LongMap.Entry<AEKey> entry : handedOff[slot]) {
-                    if (this.batchInputs[slot].get(entry.getKey()) < entry.getLongValue()) {
-                        throw new IllegalStateException("Batch input ownership mismatch");
-                    }
-                }
-            }
-        }
-        for (int slot = 0; slot < handedOff.length; slot++) {
-            if (handedOff[slot] != null) {
-                this.batchInputs[slot].removeAll(handedOff[slot]);
-                this.batchInputs[slot].removeZeros();
-            }
-        }
-        this.commitBatchCounters();
-    }
-
     public void commitBatchInputs(Pp2mpTaskPlan.InputTemplate template) {
         if (!this.batchInFlightCommitted) {
             template.deduct(this.batchInputs);
-            this.commitBatchCounters();
+            this.batchRemainingUnits -= this.batchInFlightUnits;
+            this.batchCursor += this.batchInFlightUnits;
+            this.batchInFlightCommitted = true;
         }
-    }
-
-    private void commitBatchCounters() {
-        this.batchRemainingUnits -= this.batchInFlightUnits;
-        this.batchCursor += this.batchInFlightUnits;
-        this.batchInFlightCommitted = true;
     }
 
     /* 拆除时只掉落本地持有资源，排除已交付或归属尚未确认的在途批次。 */
