@@ -1,6 +1,5 @@
 package org.ae2bc.client.screen.page;
 
-import appeng.client.gui.widgets.AE2Button;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.gui.GuiGraphics;
 import net.minecraft.client.gui.components.Tooltip;
@@ -22,13 +21,15 @@ public final class Pp2mpGeneralPage extends AbstractPp2mpPage {
     private final GeneralAttrAccess generaAccess;
     private TextSwitch syncSwitch;
     private SelectableAE2Button strictButton;
-    private AE2Button unblockedButton;
+    private SelectableAE2Button unblockedButton;
     private ValidatedIntegerField extractionIntervalInput;
     private ValidatedIntegerField extractionQuantityInput;
+    private SelectableAE2Button precheckEnabledButton;
+    private SelectableAE2Button precheckDisabledButton;
 
     public Pp2mpGeneralPage(SyncAttrAccess syncAccess, GeneralAttrAccess generaAccess) {
         super(
-                Route.GENERAL, 134,
+                Route.GENERAL, 176,
                 new FeatureComponent(
                         Component.translatable("gui.ae2_batchcraft.page.general.return_mode.title"),
                         43, 74, null
@@ -36,6 +37,10 @@ public final class Pp2mpGeneralPage extends AbstractPp2mpPage {
                 new FeatureComponent(
                         Component.translatable("gui.ae2_batchcraft.page.general.product_extraction.parameters"),
                         85, 126, Pp2mpGeneralPage::drawExtractionLabels
+                ),
+                new FeatureComponent(
+                        Component.translatable("gui.ae2_batchcraft.input_precheck.title"),
+                        137, 168, null
                 )
         );
         this.syncAccess = syncAccess;
@@ -87,15 +92,15 @@ public final class Pp2mpGeneralPage extends AbstractPp2mpPage {
                     Component.translatable("gui.ae2_batchcraft.page.general.return_mode.strict_full.button"),
                     () -> this.generaAccess.updateGeneral(old -> {
                         ReturnMode returnMode = old.returnMode().next();
-                        return new GeneralPageConfig(returnMode, old.extractionParam(), old.blocking());
+                        return new GeneralPageConfig(returnMode, old.extractionParam(), old.blocking(), old.inputPrecheck());
                     })
             ), SelectableAE2Button.class);
 
-            this.unblockedButton = this.addButton(
+            this.unblockedButton = this.addSelectableButton(
                     "general_return_unblocked",
                     Component.translatable("gui.ae2_batchcraft.page.general.return_mode.unblocked"),
                     () -> this.generaAccess.updateGeneral(old -> new GeneralPageConfig(
-                            ReturnMode.UNBLOCKED, old.extractionParam(), old.blocking()
+                            ReturnMode.UNBLOCKED, old.extractionParam(), old.blocking(), old.inputPrecheck()
                     ))
             );
 
@@ -110,7 +115,8 @@ public final class Pp2mpGeneralPage extends AbstractPp2mpPage {
                         ProductExtractionParam oldParam = oldConfig.extractionParam();
                         this.generaAccess.updateGeneral(ignored -> new GeneralPageConfig(
                                 oldConfig.returnMode(),
-                                ProductExtractionParam.of((short) value, oldParam.getQuantity()), oldConfig.blocking()
+                                ProductExtractionParam.of((short) value, oldParam.getQuantity()),
+                                oldConfig.blocking(), oldConfig.inputPrecheck()
                         ));
                     }
             ), ValidatedIntegerField.class);
@@ -125,10 +131,21 @@ public final class Pp2mpGeneralPage extends AbstractPp2mpPage {
                         ProductExtractionParam oldParam = oldConfig.extractionParam();
                         this.generaAccess.updateGeneral(ignored -> new GeneralPageConfig(
                                 oldConfig.returnMode(),
-                                ProductExtractionParam.of(oldParam.getInterval(), value), oldConfig.blocking()
+                                ProductExtractionParam.of(oldParam.getInterval(), value),
+                                oldConfig.blocking(), oldConfig.inputPrecheck()
                         ));
                     }
             ), ValidatedIntegerField.class);
+            this.precheckEnabledButton = this.addSelectableButton(
+                    "input_precheck_enabled", Component.translatable("gui.ae2_batchcraft.enabled"),
+                    () -> this.generaAccess.updateGeneral(old -> old.withInputPrecheck(true)));
+            this.precheckDisabledButton = this.addSelectableButton(
+                    "input_precheck_disabled", Component.translatable("gui.ae2_batchcraft.disabled"),
+                    () -> this.generaAccess.updateGeneral(old -> old.withInputPrecheck(false)));
+            this.precheckEnabledButton.setTooltip(Tooltip.create(Component.translatable(
+                    "gui.ae2_batchcraft.input_precheck.enabled")));
+            this.precheckDisabledButton.setTooltip(Tooltip.create(Component.translatable(
+                    "gui.ae2_batchcraft.input_precheck.disabled")));
         }
 
         GeneralPageConfig general = this.generaAccess.general();
@@ -164,11 +181,16 @@ public final class Pp2mpGeneralPage extends AbstractPp2mpPage {
         this.extractionQuantityInput.active = !synced;
 
         GeneralPageConfig general = this.generaAccess.general();
+        this.precheckEnabledButton.active = !synced && !general.inputPrecheck();
+        this.precheckDisabledButton.active = !synced && general.inputPrecheck();
+        this.precheckEnabledButton.setSelected(synced && general.inputPrecheck());
+        this.precheckDisabledButton.setSelected(synced && !general.inputPrecheck());
         ReturnMode returnMode = general.returnMode();
         this.updateStrictButtonMessage(returnMode);
         strictButton.active = !synced;
         this.strictButton.setSelected(returnMode != ReturnMode.UNBLOCKED);
         unblockedButton.active = !synced && returnMode != ReturnMode.UNBLOCKED;
+        this.unblockedButton.setSelected(synced && returnMode == ReturnMode.UNBLOCKED);
 
         extractionIntervalInput.syncValue(general.extractionParam().getInterval());
         extractionQuantityInput.syncValue(general.extractionParam().getQuantity());
@@ -186,6 +208,8 @@ public final class Pp2mpGeneralPage extends AbstractPp2mpPage {
         this.setWidgetBounds(unblockedButton, 89, 50, 71, 18);
         this.setWidgetBounds(this.extractionIntervalInput, 100, 94, 36, 12);
         this.setWidgetBounds(this.extractionQuantityInput, 100, 110, 36, 12);
+        this.setWidgetBounds(this.precheckEnabledButton, 12, 144, 71, 18);
+        this.setWidgetBounds(this.precheckDisabledButton, 89, 144, 71, 18);
     }
 
     @Override

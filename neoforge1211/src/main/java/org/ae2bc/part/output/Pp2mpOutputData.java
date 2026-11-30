@@ -89,7 +89,8 @@ public class Pp2mpOutputData extends Pp2mpTaskData implements ConfigLocal<InputC
         this.config = OutputConfig.restore(
                 GeneralPageAttrCodec.returnMode(general),
                 OutputPageAttrCodec.productExtraction(output),
-                GeneralPageAttrCodec.extractionParam(general), GeneralPageAttrCodec.blocking(general)
+                GeneralPageAttrCodec.extractionParam(general), GeneralPageAttrCodec.blocking(general),
+                GeneralPageAttrCodec.inputPrecheck(general)
         );
         this.configSyncSwitch = !data.contains(Pp2mpOutputKeys.OUTPUT_SYNCED_ENABLED)
                 || data.getBoolean(Pp2mpOutputKeys.OUTPUT_SYNCED_ENABLED);
@@ -124,7 +125,9 @@ public class Pp2mpOutputData extends Pp2mpTaskData implements ConfigLocal<InputC
         this.config = OutputConfig.restore(
                 general.returnMode(),
                 output.productExtraction(),
-                general.extractionParam(), general.blocking()
+                general.extractionParam(),
+                general.blocking(),
+                general.inputPrecheck()
         );
 
         return oldSync != this.configSyncSwitch || !previous.equals(this.config);

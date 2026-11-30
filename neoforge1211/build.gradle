@@ -68,6 +68,11 @@ tasks.withType(JavaCompile).configureEach {
     options.compilerArgs.add '-Xlint:deprecation'
 }
 
+// JUnit 按服务端启动，在启动阶段额外加载待验证的客户端搜索注入。
+tasks.named('prepareNeoForgeTestFiles') {
+    programArguments.addAll('--mixin', 'ae2_batchcraft.search-test.mixins.json')
+}
+
 tasks.named('jar', Jar) {
     SourceSetContainer sharedSourceSets = project(project_module_shared).extensions.getByType(SourceSetContainer)
     NamedDomainObjectProvider<SourceSet> sharedMainOutput = sharedSourceSets.named(SourceSet.MAIN_SOURCE_SET_NAME)

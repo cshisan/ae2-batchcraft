@@ -10,6 +10,7 @@
     "PatternProviderReturnInventoryMixin"
   ],
   "client": [
+    "ModSearchPredicateMixin",
     "PriorityScreenMixin"
   ],
   "injectors": {

@@ -21,18 +21,51 @@ import org.ae2bc.Ae2bcMod;
 import org.ae2bc.part.input.Pp2mpInputPart;
 import org.ae2bc.part.unit.manager.Pp2mpUnitManagerPart;
 import org.ae2bc.part.unit.port.base.Pp2mpUnitPortPart;
+import org.jspecify.annotations.Nullable;
 
 final class Placement {
 
+    /* 共用放置资格判断，允许为兼容的侧面部件补上中心线缆。 */
+    static boolean canPlaceAt(
+            ServerLevel level, BlockPos pos, @Nullable IPartHost host,
+            ItemStack cableStack, ItemStack partStack, Direction direction
+    ) {
+        if (host == null) {
+            return level.isEmptyBlock(pos);
+        }
+        if (host.getPart(direction) != null) {
+            return false;
+        }
+        IPart cable = host.getPart(null);
+        if (cable == null) {
+            if (!host.canAddPart(cableStack, null)) {
+                return false;
+            }
+        } else if (cable.getPartItem().asItem() != cableStack.getItem()) {
+            return false;
+        }
+        return host.canAddPart(partStack, direction);
+    }
+
+    /* 保留已有部件，并在放置失败时仅回退本次新增的内容。 */
     static boolean placeAt(
             ServerLevel level, ServerPlayer player, BlockPos pos,
-            IPartHost existingHost, IPartItem<?> cableItem, ItemStack partStack,
+            @Nullable IPartHost existingHost, ItemStack cableStack, ItemStack partStack,
             Direction direction, short frequency, short unitId
     ) {
+        if (!(cableStack.getItem() instanceof IPartItem<?> cableItem)
+                || !(partStack.getItem() instanceof IPartItem<?> partItem)) {
+            return false;
+        }
         BlockSnapshot snapshot = BlockSnapshot.create(level.dimension(), level, pos);
-        boolean reuseCable = Placement.hasMarkedCable(existingHost, cableItem);
-        IPartHost host = reuseCable ? existingHost : PartHelper.getOrPlacePartHost(level, pos, false, player);
+        boolean reuseCable = Placement.hasMarkedCable(existingHost, cableStack);
+        IPartHost host = existingHost != null ? existingHost
+                : PartHelper.getOrPlacePartHost(level, pos, false, player);
         if (host == null) {
+            return false;
+        }
+        if (host.getPart(direction) != null || (!reuseCable && !host.canAddPart(cableStack, null))) {
+            Placement.remove(host, null);
             return false;
         }
 
@@ -45,7 +78,7 @@ final class Placement {
             }
         }
 
-        if (!(partStack.getItem() instanceof IPartItem<?> partItem)) {
+        if (!host.canAddPart(partStack, direction)) {
             Placement.remove(host, cable);
             return false;
         }
@@ -72,9 +105,9 @@ final class Placement {
         return true;
     }
 
-    static boolean hasMarkedCable(IPartHost host, IPartItem<?> cableItem) {
+    static boolean hasMarkedCable(@Nullable IPartHost host, ItemStack cableStack) {
         IPart cable = host == null ? null : host.getPart(null);
-        return cable != null && cable.getPartItem().asItem() == cableItem.asItem();
+        return cable != null && cable.getPartItem().asItem() == cableStack.getItem();
     }
 
     private static void importPartSettings(IPart part, ItemStack partStack, ServerPlayer player) {
@@ -117,7 +150,7 @@ final class Placement {
         return !shape.isEmpty() && !level.isUnobstructed(null, shape.move(pos.getX(), pos.getY(), pos.getZ()));
     }
 
-    private static void remove(IPartHost host, IPart part) {
+    private static void remove(IPartHost host, @Nullable IPart part) {
         if (part != null) {
             host.removePart(part);
         }

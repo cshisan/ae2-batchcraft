@@ -3,12 +3,12 @@ package org.ae2bc.placer;
 import appeng.api.config.Actionable;
 import appeng.api.inventories.InternalInventory;
 import appeng.api.parts.IPartHost;
-import appeng.api.parts.IPartItem;
 import appeng.api.parts.PartHelper;
 import appeng.api.stacks.AEItemKey;
 import appeng.api.storage.StorageHelper;
 import appeng.me.helpers.PlayerSource;
 import net.minecraft.core.BlockPos;
+import net.minecraft.core.Direction;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.world.item.ItemStack;
@@ -24,22 +24,22 @@ final class PlacementMaterials {
 
     /* 统计本批次中会消耗线缆或部件的放置位置。 */
     static Requirements countEligible(ServerLevel level, ServerPlayer player,
-                                      List<BlockPos> positions, IPartItem<?> cableItem) {
+                                      List<BlockPos> positions, ItemStack cableStack,
+                                      ItemStack partStack, Direction direction) {
         int cables = 0;
         int parts = 0;
         for (BlockPos pos : positions) {
             if (!level.isLoaded(pos) || !level.mayInteract(player, pos)) {
                 continue;
             }
-            if (level.isEmptyBlock(pos)) {
-                cables++;
-                parts++;
-            } else {
-                IPartHost host = PartHelper.getPartHost(level, pos);
-                if (Placement.hasMarkedCable(host, cableItem)) {
-                    parts++;
-                }
+            IPartHost host = PartHelper.getPartHost(level, pos);
+            if (!Placement.canPlaceAt(level, pos, host, cableStack, partStack, direction)) {
+                continue;
             }
+            if (!Placement.hasMarkedCable(host, cableStack)) {
+                cables++;
+            }
+            parts++;
         }
         return new Requirements(cables, parts);
     }

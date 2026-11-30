@@ -12,22 +12,21 @@ item_ids:
 
 <ItemImage id="ae2_batchcraft:pp2mp_input" scale="3" />
 
-Receives processing jobs from an adjacent pattern provider and assigns them to outputs or unit managers on the same frequency.<br />&#160;<br />
+Receives processing jobs from an adjacent pattern provider and assigns them to outputs or unit managers on the same frequency.
+
+&#160;
 
 ## Usage
 
-**Connect the provider:** Point the provider at the input's front and bind endpoint frequencies as described in [Getting Started](getting_started.md).<br />&#160;<br />
+- **Connect the provider:** Point the provider at the input's front and bind endpoint frequencies as described in [Getting Started](getting_started.md).
+- **Job allocation:** Round-robin, random and priority settings determine which available output or manager is tried first.
+- **Delivery method:** Full dispatch delivers the whole recipe. [Batch distribution](batch.md) divides it into smaller batches according to the pattern.
+- **Shared settings:** Synchronized outputs and managers can follow the input's settings to reduce repeated configuration.
 
-**Job allocation:** Round-robin, random and priority settings determine which available output or manager is tried first.<br />&#160;<br />
-
-**Delivery method:** Full dispatch sends the complete delivery to one endpoint. [Batch distribution](batch.md) divides it into smaller batches according to the pattern.<br />&#160;<br />
-
-**Shared settings:** Synchronized outputs and managers can follow the input's settings to reduce repeated configuration.<br />&#160;<br />
+&#160;
 
 ## Notes
 
-**Requirements:** The input needs power and a channel. Endpoints must share its AE network and frequency.<br />&#160;<br />
-
-**Accepting another job:** Jobs wait when the target cannot accept materials. [Blocking mode](configuration.md) determines whether earlier products must return first.<br />&#160;<br />
-
-**Reset scope:** Resetting an input affects jobs on endpoints sharing its frequency. Read the [reset notes](configuration.md) before using it.
+- **Requirements:** The input needs power and a channel. Endpoints must share its AE network and frequency.
+- **Accepting another job:** [Input precheck](configuration.md) determines whether to wait or accept and hold materials when the target cannot currently receive them. [Blocking mode](configuration.md) separately determines whether earlier products must return first.
+- **Reset scope:** Resetting an input affects jobs on endpoints sharing its frequency. Read the [reset notes](configuration.md) before using it.

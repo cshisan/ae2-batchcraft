@@ -7,6 +7,7 @@ import appeng.api.stacks.GenericStack;
 import appeng.api.stacks.KeyCounter;
 import appeng.parts.AEBasePart;
 import net.minecraft.core.Direction;
+import net.minecraft.resources.ResourceLocation;
 import net.minecraft.world.level.Level;
 import net.minecraft.world.level.block.entity.BlockEntity;
 import org.ae2bc.fake_crafting_converter.FakeCraftingConverterBlockEntity;
@@ -35,6 +36,11 @@ public abstract class Pp2mpTaskLogic implements Pp2mpTaskEndpoint {
     private int returnDepth;
     private boolean finishing;
     private boolean completionWakeRequested;
+    private @Nullable String endpointId;
+    private @Nullable ResourceLocation endpointDimension;
+    private long endpointPosition;
+    private @Nullable String endpointKind;
+    private @Nullable String endpointSide;
 
     protected Pp2mpTaskLogic(
             AEBasePart owner, Supplier<@Nullable IGrid> gridSupplier, Pp2mpTaskData task,
@@ -104,12 +110,18 @@ public abstract class Pp2mpTaskLogic implements Pp2mpTaskEndpoint {
         } else {
             side = direction.getName();
         }
-        return "v2|%s|%s|%s|%s".formatted(
-                kind,
-                level.dimension().location(),
-                blockEntity.getBlockPos().asLong(),
-                side
-        );
+        ResourceLocation dimension = level.dimension().location();
+        long position = blockEntity.getBlockPos().asLong();
+        if (this.endpointId == null || !dimension.equals(this.endpointDimension)
+                || position != this.endpointPosition || !kind.equals(this.endpointKind)
+                || !side.equals(this.endpointSide)) {
+            this.endpointId = "v2|" + kind + "|" + dimension + "|" + position + "|" + side;
+            this.endpointDimension = dimension;
+            this.endpointPosition = position;
+            this.endpointKind = kind;
+            this.endpointSide = side;
+        }
+        return this.endpointId;
     }
 
     protected static Set<AEKey> getFakeTaskOutputKeys(

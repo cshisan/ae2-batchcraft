@@ -11,6 +11,7 @@ public interface GeneralPageAttrPacket {
         data.writeShort(config.extractionParam().getInterval());
         data.writeInt(config.extractionParam().getQuantity());
         data.writeBoolean(config.blocking());
+        data.writeBoolean(config.inputPrecheck());
     }
 
     static GeneralPageConfig read(RegistryFriendlyByteBuf data) {
@@ -19,6 +20,6 @@ public interface GeneralPageAttrPacket {
         int quantity = data.readInt();
 
         ProductExtractionParam extractionParam = ProductExtractionParam.of(interval, quantity);
-        return new GeneralPageConfig(returnMode, extractionParam, data.readBoolean());
+        return new GeneralPageConfig(returnMode, extractionParam, data.readBoolean(), data.readBoolean());
     }
 }

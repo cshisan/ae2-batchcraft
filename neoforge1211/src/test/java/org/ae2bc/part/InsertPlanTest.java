@@ -63,6 +63,41 @@ class InsertPlanTest {
     }
 
     @Test
+    void rejectedResourcesDoNotBlockLaterReservationsInTheSamePlan() {
+        ItemStackHandler items = new ItemStackHandler(1) {
+            @Override
+            public boolean isItemValid(int slot, ItemStack stack) {
+                return stack.is(Items.STONE);
+            }
+        };
+        FluidTank fluids = new FluidTank(1000, stack -> stack.is(Fluids.WATER));
+        MEStorage generic = Mockito.mock(MEStorage.class);
+        IActionSource source = IActionSource.empty();
+        AEItemKey stone = AEItemKey.of(Items.STONE);
+        AEItemKey dirt = AEItemKey.of(Items.DIRT);
+        AEFluidKey water = AEFluidKey.of(Fluids.WATER);
+        AEFluidKey lava = AEFluidKey.of(Fluids.LAVA);
+        Mockito.when(generic.insert(Mockito.eq(stone), Mockito.anyLong(),
+                        Mockito.eq(Actionable.SIMULATE), Mockito.same(source)))
+                .thenAnswer(call -> Math.min(10L, call.getArgument(1, Long.class)));
+        Pp2mpInsertPlan plan = new Pp2mpInsertPlan();
+        Assertions.assertEquals(0, plan.reserve(items, dirt, 64));
+        Assertions.assertEquals(0, plan.reserve(fluids, lava, 1000));
+        Assertions.assertEquals(0, plan.reserve(generic, dirt, 10, source));
+        Assertions.assertEquals(60, plan.reserve(items, stone, 60));
+        Assertions.assertEquals(900, plan.reserve(fluids, water, 900));
+        Assertions.assertEquals(6, plan.reserve(generic, stone, 6, source));
+        Assertions.assertEquals(0, plan.reserve(items, dirt, 1));
+        Assertions.assertEquals(0, plan.reserve(fluids, lava, 1));
+        Assertions.assertEquals(0, plan.reserve(generic, dirt, 1, source));
+        Assertions.assertEquals(4, plan.reserve(items, stone, 10));
+        Assertions.assertEquals(100, plan.reserve(fluids, water, 200));
+        Assertions.assertEquals(4, plan.reserve(generic, stone, 10, source));
+        Assertions.assertTrue(items.getStackInSlot(0).isEmpty());
+        Assertions.assertTrue(fluids.isEmpty());
+    }
+
+    @Test
     void mixedBackendsKeepReservationsWithinOnePlan() {
         ItemStackHandler items = new ItemStackHandler(1);
         FluidTank fluids = new FluidTank(1000);

@@ -5,7 +5,11 @@ import appeng.api.config.Actionable;
 import appeng.api.config.PowerMultiplier;
 import appeng.api.networking.IGrid;
 import appeng.api.networking.IInWorldGridNodeHost;
+import appeng.api.networking.crafting.CalculationStrategy;
+import appeng.api.networking.crafting.ICraftingPlan;
 import appeng.api.networking.crafting.ICraftingService;
+import appeng.api.networking.crafting.ICraftingSimulationRequester;
+import appeng.api.networking.crafting.ICraftingSubmitResult;
 import appeng.api.networking.energy.IEnergyService;
 import appeng.api.networking.energy.IEnergySource;
 import appeng.api.networking.storage.IStorageService;
@@ -19,10 +23,21 @@ import appeng.helpers.externalstorage.GenericStackInv;
 import appeng.me.InWorldGridNode;
 import appeng.me.helpers.ActionHostEnergySource;
 import appeng.menu.locator.MenuLocators;
+import appeng.menu.locator.ItemMenuHostLocator;
 import appeng.menu.AEBaseMenu;
 import appeng.menu.SlotSemantics;
 import appeng.menu.guisync.DataSynchronization;
 import appeng.menu.me.common.MEStorageMenu;
+import appeng.menu.me.crafting.CraftConfirmMenu;
+import appeng.menu.me.crafting.CraftAmountMenu;
+import appeng.util.ConfigInventory;
+import net.minecraft.world.MenuProvider;
+import net.minecraft.world.InteractionHand;
+import net.minecraft.world.item.context.UseOnContext;
+import net.minecraft.server.level.ServerPlayer;
+import net.minecraft.server.network.ServerGamePacketListenerImpl;
+import net.minecraft.nbt.CompoundTag;
+import net.minecraft.nbt.NbtOps;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.Direction;
 import net.minecraft.core.RegistryAccess;
@@ -30,6 +45,7 @@ import net.minecraft.core.registries.BuiltInRegistries;
 import net.minecraft.network.RegistryFriendlyByteBuf;
 import net.minecraft.network.chat.Component;
 import net.minecraft.network.chat.contents.TranslatableContents;
+import net.minecraft.server.MinecraftServer;
 import net.neoforged.neoforge.network.connection.ConnectionType;
 import io.netty.buffer.Unpooled;
 import com.google.common.collect.ImmutableSet;
@@ -49,10 +65,18 @@ import org.ae2bc.core.constant.Pp2mpEncodingTermKeys;
 import org.ae2bc.core.pattern.MaterialOutputMode;
 import org.junit.jupiter.api.Assertions;
 import org.junit.jupiter.api.Test;
+import org.mockito.ArgumentCaptor;
 import org.mockito.Mockito;
 
 import java.lang.reflect.Field;
+import java.time.Duration;
 import java.util.List;
+import java.util.ArrayList;
+import java.util.Collections;
+import java.util.Optional;
+import java.util.OptionalInt;
+import java.util.concurrent.CompletableFuture;
+import java.util.function.Consumer;
 
 class Pp2mpPatternMenuHostTest {
     private static final AEItemKey MATERIAL = AEItemKey.of(Items.STONE);
@@ -117,6 +141,91 @@ class Pp2mpPatternMenuHostTest {
     }
 
     @Test
+    void craftingConfirmationAfterReopeningUsesTheCachedNodeOnItsCalculationThread() throws Exception {
+        Fixture fixture = new Fixture(true);
+        BlockHitResult hit = new BlockHitResult(Vec3.atCenterOf(Pp2mpPatternMenuHostTest.TARGET),
+                Direction.UP, Pp2mpPatternMenuHostTest.TARGET, false);
+        Pp2mpPatternMenuHost reopenedHost = new Pp2mpPatternMenuHost(
+                ItemRegistry.PP2MP_PATTERN.get(), fixture.player, MenuLocators.forInventorySlot(0), hit);
+        Assertions.assertSame(fixture.node, Assertions.assertTimeoutPreemptively(
+                Duration.ofSeconds(5), reopenedHost::getActionableNode));
+
+        CraftConfirmMenu confirmation = new CraftConfirmMenu(2, fixture.player.getInventory(), reopenedHost);
+        ICraftingService crafting = fixture.grid.getCraftingService();
+        Mockito.when(crafting.beginCraftingCalculation(Mockito.eq(fixture.level),
+                        Mockito.any(ICraftingSimulationRequester.class),
+                        Mockito.eq(Pp2mpPatternMenuHostTest.MATERIAL), Mockito.eq(1L),
+                        Mockito.eq(CalculationStrategy.REPORT_MISSING_ITEMS)))
+                .thenReturn(CompletableFuture.completedFuture(Mockito.mock(ICraftingPlan.class)));
+        Assertions.assertTrue(confirmation.planJob(
+                Pp2mpPatternMenuHostTest.MATERIAL, 1, CalculationStrategy.REPORT_MISSING_ITEMS));
+        ArgumentCaptor<ICraftingSimulationRequester> requester = ArgumentCaptor.forClass(ICraftingSimulationRequester.class);
+        Mockito.verify(crafting).beginCraftingCalculation(Mockito.eq(fixture.level), requester.capture(),
+                Mockito.eq(Pp2mpPatternMenuHostTest.MATERIAL), Mockito.eq(1L),
+                Mockito.eq(CalculationStrategy.REPORT_MISSING_ITEMS));
+        Mockito.clearInvocations(fixture.level, fixture.player, fixture.node, fixture.nodeHost);
+        Assertions.assertSame(fixture.node, Assertions.assertTimeoutPreemptively(
+                Duration.ofSeconds(5), requester.getValue()::getGridNode));
+        Mockito.verifyNoInteractions(fixture.level, fixture.player, fixture.node, fixture.nodeHost);
+    }
+
+    @Test
+    void unloadedChunksAndChangedWorldsInvalidateTheSnapshotWithoutLookingUpCapabilities() throws Exception {
+        Fixture fixture = new Fixture(true);
+        Mockito.when(fixture.level.isLoaded(Pp2mpPatternMenuHostTest.TARGET)).thenReturn(false);
+        Mockito.clearInvocations(fixture.level);
+        fixture.assertDisconnected();
+        Mockito.verify(fixture.level, Mockito.never()).getCapability(
+                AECapabilities.IN_WORLD_GRID_NODE_HOST, Pp2mpPatternMenuHostTest.TARGET, null);
+
+        Mockito.when(fixture.level.isLoaded(Pp2mpPatternMenuHostTest.TARGET)).thenReturn(true);
+        Assertions.assertSame(fixture.node, fixture.host.getActionableNode());
+        Level otherLevel = Mockito.mock(Level.class);
+        Mockito.when(fixture.player.level()).thenReturn(otherLevel);
+        Mockito.clearInvocations(fixture.level);
+        fixture.assertDisconnected();
+        Mockito.verifyNoInteractions(fixture.level, otherLevel);
+
+        Mockito.when(fixture.player.level()).thenReturn(fixture.level);
+        Assertions.assertTrue(fixture.host.getLinkStatus().connected());
+        ICraftingSimulationRequester requester = fixture.menu::getActionSource;
+        Assertions.assertSame(fixture.node, Assertions.assertTimeoutPreemptively(
+                Duration.ofSeconds(5), requester::getGridNode));
+    }
+
+    @Test
+    void replacingTheBoundNodeUpdatesTheSnapshotForTheCalculationThread() throws Exception {
+        Fixture fixture = new Fixture(true);
+        InWorldGridNode replacement = Mockito.mock(InWorldGridNode.class);
+        Mockito.when(replacement.isActive()).thenReturn(true);
+        Mockito.when(replacement.isExposedOnSide(Direction.UP)).thenReturn(true);
+        Mockito.when(replacement.getGrid()).thenReturn(fixture.grid);
+        Mockito.when(fixture.nodeHost.getGridNode(Direction.UP)).thenReturn(replacement);
+        Assertions.assertSame(replacement, fixture.host.getActionableNode());
+
+        Mockito.clearInvocations(fixture.level, fixture.player, fixture.nodeHost, replacement);
+        ICraftingSimulationRequester requester = fixture.menu::getActionSource;
+        Assertions.assertSame(replacement, Assertions.assertTimeoutPreemptively(
+                Duration.ofSeconds(5), requester::getGridNode));
+        Mockito.verifyNoInteractions(fixture.level, fixture.player, fixture.nodeHost, replacement);
+    }
+
+    @Test
+    void clientHostDoesNotResolveServerNodes() throws Exception {
+        Fixture fixture = new Fixture(true);
+        Mockito.when(fixture.level.getServer()).thenReturn(null);
+        Mockito.clearInvocations(fixture.level);
+        Pp2mpPatternMenuHost clientHost = new Pp2mpPatternMenuHost(
+                ItemRegistry.PP2MP_PATTERN.get(), fixture.player, MenuLocators.forInventorySlot(0),
+                new BlockHitResult(Vec3.atCenterOf(Pp2mpPatternMenuHostTest.TARGET),
+                        Direction.UP, Pp2mpPatternMenuHostTest.TARGET, false));
+        Assertions.assertNull(clientHost.getActionableNode());
+        Mockito.verify(fixture.level, Mockito.never()).isLoaded(Mockito.any(BlockPos.class));
+        Mockito.verify(fixture.level, Mockito.never()).getCapability(
+                AECapabilities.IN_WORLD_GRID_NODE_HOST, Pp2mpPatternMenuHostTest.TARGET, null);
+    }
+
+    @Test
     void openingInAirKeepsEncodingAvailableWithoutAccessingAnyNetwork() throws Exception {
         Fixture fixture = new Fixture(false);
         Assertions.assertFalse(fixture.host.wasOpenedOnBlock());
@@ -140,6 +249,37 @@ class Pp2mpPatternMenuHostTest {
         fixture.menu.receiveClientAction(Pp2mpEncodingTermKeys.PATTERN_OUTPUT_ATTR, "[1,0,3]");
         fixture.menu.setOutputMode(1, MaterialOutputMode.FAKE_CRAFTING_CONVERTER);
         Assertions.assertEquals(MaterialOutputMode.PLACE, fixture.menu.mode(1));
+    }
+
+    @Test
+    void directInventoryChecksPreserveResourceRestrictionsAndLargeAmounts() throws Exception {
+        Fixture fixture = new Fixture(false);
+        ConfigInventory inputs = fixture.host.getLogic().getEncodedInputInv();
+        int slot = inputs.size() - 1;
+        long amount = (long) Integer.MAX_VALUE + 1;
+        inputs.setStack(slot, new GenericStack(AEFluidKey.of(Fluids.WATER), amount));
+        Assertions.assertTrue(fixture.menu.supportsOutputMode(slot, MaterialOutputMode.NORMAL));
+        Assertions.assertTrue(fixture.menu.supportsOutputMode(slot, MaterialOutputMode.PLACE));
+        Assertions.assertFalse(fixture.menu.supportsOutputMode(slot, MaterialOutputMode.DROP));
+        Assertions.assertFalse(fixture.menu.supportsOutputMode(slot, MaterialOutputMode.FAKE_CRAFTING_CONVERTER));
+
+        inputs.setStack(slot, new GenericStack(AEItemKey.of(Items.PAPER), amount));
+        Assertions.assertTrue(fixture.menu.supportsOutputMode(slot, MaterialOutputMode.NORMAL));
+        Assertions.assertTrue(fixture.menu.supportsOutputMode(slot, MaterialOutputMode.DROP));
+        Assertions.assertFalse(fixture.menu.supportsOutputMode(slot, MaterialOutputMode.PLACE));
+        Assertions.assertTrue(fixture.menu.supportsOutputMode(slot, MaterialOutputMode.FAKE_CRAFTING_CONVERTER));
+        fixture.menu.setOutputMode(slot, MaterialOutputMode.FAKE_CRAFTING_CONVERTER);
+        Assertions.assertTrue(fixture.menu.hasFakeInputs());
+        Assertions.assertEquals(amount, inputs.getAmount(slot));
+        inputs.setStack(slot, null);
+        Assertions.assertFalse(fixture.menu.hasFakeInputs());
+
+        inputs.setStack(slot, new GenericStack(Pp2mpPatternMenuHostTest.MATERIAL, amount));
+        for (MaterialOutputMode mode : MaterialOutputMode.values()) {
+            Assertions.assertTrue(fixture.menu.supportsOutputMode(slot, mode));
+        }
+        Assertions.assertFalse(fixture.menu.supportsOutputMode(-1, MaterialOutputMode.NORMAL));
+        Assertions.assertFalse(fixture.menu.supportsOutputMode(inputs.size(), MaterialOutputMode.NORMAL));
     }
 
     @Test
@@ -462,8 +602,342 @@ class Pp2mpPatternMenuHostTest {
         }
     }
 
+    @Test
+    void stackedBlankInputsOnlySurviveClosingWithoutEncoding() throws Exception {
+        for (int count : new int[]{1, 64}) {
+            Fixture fixture = new Fixture(false);
+            fixture.host.getItemStack().setCount(count);
+            Pp2mpEncodingTermMenu editing = fixture.open(0);
+            Assertions.assertFalse(fixture.host.getItemStack().has(ComponentRegistry.PATTERN_DRAFT));
+            editing.getProcessingInputSlots()[2].set(new ItemStack(Items.STONE, 16));
+            editing.removed(fixture.player);
+            fixture.player.containerMenu = null;
+            Pp2mpEncodingTermMenu reopened = fixture.open(0);
+            Assertions.assertEquals(new GenericStack(Pp2mpPatternMenuHostTest.MATERIAL, 16),
+                    GenericStack.fromItemStack(reopened.getProcessingInputSlots()[2].getItem()));
+            Assertions.assertFalse(reopened.getProcessingInputSlots()[0].hasItem());
+            Assertions.assertFalse(reopened.getProcessingOutputSlots()[0].hasItem());
+            Assertions.assertEquals(count, fixture.host.getItemStack().getCount());
+            Assertions.assertFalse(Pp2mpPatternItem.hasPatternData(fixture.host.getItemStack()));
+        }
+    }
+
+    @Test
+    void nativeCraftingCancellationAndSuccessfulSubmissionKeepTheDraft() throws Exception {
+        Fixture fixture = new Fixture(true, true);
+        ServerPlayer player = Assertions.assertInstanceOf(ServerPlayer.class, fixture.player);
+        fixture.menu.getProcessingInputSlots()[0].set(new ItemStack(Items.GOLD_INGOT, 8));
+        fixture.menu.setOutputMode(0, MaterialOutputMode.FAKE_CRAFTING_CONVERTER);
+        fixture.menu.getProcessingInputSlots()[2].set(GenericStack.wrapInItemStack(AEFluidKey.of(Fluids.WATER), 4000));
+        fixture.menu.setOutputAttr(2, Direction.DOWN, MaterialOutputMode.NORMAL);
+        fixture.menu.setOutputAttr(1, Direction.WEST, MaterialOutputMode.DROP);
+        fixture.menu.getProcessingOutputSlots()[0].set(new ItemStack(Items.PAPER, 8));
+        fixture.menu.getRealOutputMarkerSlot().set(new ItemStack(Items.DIAMOND, 8));
+        fixture.menu.setBatchCount(4);
+        Assertions.assertFalse(fixture.host.getItemStack().has(ComponentRegistry.PATTERN_DRAFT));
+        ItemMenuHostLocator locator = fixture.host.getLocator();
+        Assertions.assertNotNull(locator);
+
+        ICraftingService crafting = fixture.grid.getCraftingService();
+        for (boolean submit : new boolean[]{false, true}) {
+            ICraftingPlan plan = Mockito.mock(ICraftingPlan.class);
+            CompletableFuture<ICraftingPlan> calculation = submit
+                    ? CompletableFuture.completedFuture(plan) : new CompletableFuture<>();
+            Mockito.when(crafting.beginCraftingCalculation(Mockito.eq(fixture.level),
+                    Mockito.any(ICraftingSimulationRequester.class), Mockito.eq(Pp2mpPatternMenuHostTest.MATERIAL),
+                    Mockito.eq(1L), Mockito.eq(CalculationStrategy.REPORT_MISSING_ITEMS))).thenReturn(calculation);
+            ICraftingSubmitResult result = Mockito.mock(ICraftingSubmitResult.class);
+            Mockito.when(result.successful()).thenReturn(true);
+            Mockito.when(crafting.submitJob(Mockito.eq(plan), Mockito.isNull(), Mockito.isNull(),
+                    Mockito.eq(true), Mockito.any())).thenReturn(result);
+
+            CraftAmountMenu.open(player, locator, Pp2mpPatternMenuHostTest.MATERIAL, 1);
+            CraftAmountMenu amount = Assertions.assertInstanceOf(CraftAmountMenu.class, player.containerMenu);
+            amount.confirm(1, false, submit);
+            CraftConfirmMenu confirmation = Assertions.assertInstanceOf(CraftConfirmMenu.class, player.containerMenu);
+            if (submit) {
+                confirmation.broadcastChanges();
+                Mockito.verify(crafting).submitJob(Mockito.eq(plan), Mockito.isNull(), Mockito.isNull(),
+                        Mockito.eq(true), Mockito.any());
+            } else {
+                confirmation.goBack();
+                Assertions.assertTrue(calculation.isCancelled());
+                CraftAmountMenu returnedAmount = Assertions.assertInstanceOf(CraftAmountMenu.class, player.containerMenu);
+                returnedAmount.confirm(0, false, false);
+            }
+            Pp2mpEncodingTermMenu reopened = Assertions.assertInstanceOf(Pp2mpEncodingTermMenu.class, player.containerMenu);
+            Assertions.assertEquals(8, reopened.getProcessingInputSlots()[0].getItem().getCount());
+            Assertions.assertTrue(reopened.hasFakeInputs());
+            Assertions.assertFalse(reopened.getProcessingInputSlots()[1].hasItem());
+            Assertions.assertEquals(MaterialOutputMode.DROP, reopened.mode(1));
+            Assertions.assertEquals(Direction.WEST, reopened.outputDirection(1));
+            Assertions.assertEquals(Direction.DOWN, reopened.outputDirection(2));
+            Assertions.assertEquals(new GenericStack(AEFluidKey.of(Fluids.WATER), 4000),
+                    GenericStack.fromItemStack(reopened.getProcessingInputSlots()[2].getItem()));
+            Assertions.assertEquals(8, reopened.getProcessingOutputSlots()[0].getItem().getCount());
+            Assertions.assertEquals(new GenericStack(AEItemKey.of(Items.DIAMOND), 8), reopened.getRealOutputMarker());
+            Assertions.assertEquals(4, reopened.getBatchCount());
+            Assertions.assertSame(fixture.node, reopened.getGridNode());
+            Assertions.assertFalse(Pp2mpPatternItem.hasPatternData(fixture.host.getItemStack()));
+        }
+    }
+
+    @Test
+    void draftBelongsToTheStackAcrossSlotsPlayersAndSplits() throws Exception {
+        Fixture fixture = new Fixture(false);
+        ItemStack first = fixture.host.getItemStack();
+        first.setCount(64);
+        fixture.menu.getProcessingInputSlots()[0].set(new ItemStack(Items.STONE, 4));
+        fixture.player.getInventory().setItem(1, new ItemStack(ItemRegistry.PP2MP_PATTERN.get(), 32));
+        Pp2mpEncodingTermMenu second = fixture.open(1);
+        Assertions.assertFalse(second.getProcessingInputSlots()[0].hasItem());
+        second.getProcessingInputSlots()[0].set(new ItemStack(Items.OAK_LOG, 8));
+        Pp2mpEncodingTermMenu firstAgain = fixture.open(0);
+        Assertions.assertEquals(Items.STONE, firstAgain.getProcessingInputSlots()[0].getItem().getItem());
+        Pp2mpPatternDraft original = first.get(ComponentRegistry.PATTERN_DRAFT);
+        Assertions.assertNotNull(original);
+        ItemStack split = first.split(16);
+        fixture.player.getInventory().setItem(2, split);
+        Assertions.assertSame(original, split.get(ComponentRegistry.PATTERN_DRAFT));
+        Pp2mpEncodingTermMenu splitMenu = fixture.open(2);
+        splitMenu.getProcessingInputSlots()[0].set(new ItemStack(Items.DIRT, 12));
+        splitMenu.removed(fixture.player);
+        Assertions.assertSame(original, first.get(ComponentRegistry.PATTERN_DRAFT));
+        Assertions.assertEquals(new GenericStack(Pp2mpPatternMenuHostTest.MATERIAL, 4), original.inputs().getFirst());
+        Assertions.assertNotEquals(original, split.get(ComponentRegistry.PATTERN_DRAFT));
+        Assertions.assertEquals(48, first.getCount());
+        Assertions.assertEquals(16, split.getCount());
+
+        Fixture recipient = new Fixture(false);
+        fixture.player.getInventory().setItem(2, ItemStack.EMPTY);
+        recipient.player.getInventory().setItem(3, split);
+        Pp2mpEncodingTermMenu moved = recipient.open(3);
+        Assertions.assertEquals(Items.DIRT, moved.getProcessingInputSlots()[0].getItem().getItem());
+        Assertions.assertEquals(12, moved.getProcessingInputSlots()[0].getItem().getCount());
+        Assertions.assertEquals(Items.OAK_LOG, fixture.open(1).getProcessingInputSlots()[0].getItem().getItem());
+    }
+
+    @Test
+    void incompleteDraftSurvivesItemSaveAndNetworkRoundTrips() throws Exception {
+        Fixture fixture = new Fixture(false);
+        fixture.host.getItemStack().setCount(64);
+        fixture.fakeRecipe();
+        fixture.menu.getProcessingOutputSlots()[0].set(ItemStack.EMPTY);
+        ItemStack named = new ItemStack(Items.STONE, 7);
+        named.set(DataComponents.CUSTOM_NAME, Component.literal("Draft ingredient"));
+        fixture.menu.getProcessingInputSlots()[2].set(named);
+        fixture.menu.getProcessingInputSlots()[3].set(GenericStack.wrapInItemStack(AEFluidKey.of(Fluids.WATER), 64000));
+        fixture.menu.removed(fixture.player);
+        RegistryAccess registries = RegistryAccess.fromRegistryOfRegistries(BuiltInRegistries.REGISTRY);
+        ItemStack saved = ItemStack.parse(registries, fixture.host.getItemStack().save(registries)).orElseThrow();
+        Assertions.assertTrue(ItemStack.matches(fixture.host.getItemStack(), saved));
+        RegistryFriendlyByteBuf buffer = new RegistryFriendlyByteBuf(Unpooled.buffer(), registries, ConnectionType.NEOFORGE);
+        try {
+            ItemStack.STREAM_CODEC.encode(buffer, saved);
+            ItemStack transferred = ItemStack.STREAM_CODEC.decode(buffer);
+            Assertions.assertTrue(ItemStack.matches(saved, transferred));
+            fixture.player.getInventory().setItem(1, transferred);
+            Pp2mpEncodingTermMenu reopened = fixture.open(1);
+            Assertions.assertTrue(reopened.hasFakeInputs());
+            Assertions.assertNull(reopened.getRealOutputMarker());
+            Assertions.assertFalse(reopened.getProcessingOutputSlots()[0].hasItem());
+            Assertions.assertEquals(AEItemKey.of(named), AEItemKey.of(reopened.getProcessingInputSlots()[2].getItem()));
+            Assertions.assertEquals(new GenericStack(AEFluidKey.of(Fluids.WATER), 64000),
+                    GenericStack.fromItemStack(reopened.getProcessingInputSlots()[3].getItem()));
+            Assertions.assertEquals(64, transferred.getCount());
+            Assertions.assertFalse(Pp2mpPatternItem.hasPatternData(transferred));
+        } finally {
+            buffer.release();
+        }
+    }
+
+    @Test
+    void clearingBlankDraftRestoresStackingButClearedEncodedDraftStaysEmpty() throws Exception {
+        Fixture fixture = new Fixture(false);
+        fixture.fakeRecipe();
+        fixture.menu.getRealOutputMarkerSlot().set(new ItemStack(Items.DIAMOND, 4));
+        fixture.menu.broadcastChanges();
+        ItemStack blank = new ItemStack(ItemRegistry.PP2MP_PATTERN.get());
+        Assertions.assertFalse(ItemStack.isSameItemSameComponents(blank, fixture.host.getItemStack()));
+        fixture.menu.clear();
+        Assertions.assertFalse(fixture.host.getItemStack().has(ComponentRegistry.PATTERN_DRAFT));
+        Assertions.assertTrue(ItemStack.isSameItemSameComponents(blank, fixture.host.getItemStack()));
+
+        fixture.fakeRecipe();
+        fixture.menu.getRealOutputMarkerSlot().set(new ItemStack(Items.DIAMOND, 4));
+        fixture.menu.encode();
+        ItemStack encoded = fixture.host.getItemStack().copy();
+        fixture.menu.clear();
+        Pp2mpPatternDraft cleared = fixture.host.getItemStack().get(ComponentRegistry.PATTERN_DRAFT);
+        Assertions.assertNotNull(cleared);
+        Assertions.assertTrue(cleared.isEmpty());
+        Pp2mpEncodingTermMenu reopened = fixture.open(0);
+        Assertions.assertFalse(reopened.getProcessingInputSlots()[0].hasItem());
+        Assertions.assertFalse(reopened.getProcessingOutputSlots()[0].hasItem());
+        Assertions.assertFalse(reopened.hasFakeInputs());
+        ItemStack formalData = fixture.host.getItemStack().copy();
+        formalData.remove(ComponentRegistry.PATTERN_DRAFT);
+        Assertions.assertTrue(ItemStack.matches(encoded, formalData));
+    }
+
+    @Test
+    void repeatedEncodingKeepsRemainingBlankDraftAndRemovesItFromEveryResult() throws Exception {
+        Fixture fixture = new Fixture(false);
+        fixture.host.getItemStack().setCount(3);
+        fixture.fakeRecipe();
+        fixture.menu.getRealOutputMarkerSlot().set(new ItemStack(Items.DIAMOND, 4));
+        fixture.menu.broadcastChanges();
+        Pp2mpPatternDraft draft = fixture.host.getItemStack().get(ComponentRegistry.PATTERN_DRAFT);
+        Assertions.assertNotNull(draft);
+        for (int remaining = 2; remaining >= 0; remaining--) {
+            fixture.menu.encode();
+            fixture.menu.broadcastChanges();
+            if (remaining > 0) {
+                Assertions.assertEquals(remaining, fixture.host.getItemStack().getCount());
+                Assertions.assertFalse(Pp2mpPatternItem.hasPatternData(fixture.host.getItemStack()));
+                Assertions.assertEquals(draft, fixture.host.getItemStack().get(ComponentRegistry.PATTERN_DRAFT));
+            }
+            List<ItemStack> results = fixture.player.getInventory().items.stream()
+                    .filter(Pp2mpPatternItem::hasPatternData).toList();
+            Assertions.assertEquals(3 - remaining, results.size());
+            for (ItemStack result : results) {
+                Assertions.assertEquals(1, result.getCount());
+                Assertions.assertFalse(result.has(ComponentRegistry.PATTERN_DRAFT));
+            }
+        }
+        Pp2mpEncodingTermMenu reopened = fixture.open(0);
+        Assertions.assertTrue(reopened.hasFakeInputs());
+        Assertions.assertEquals(new GenericStack(AEItemKey.of(Items.DIAMOND), 4), reopened.getRealOutputMarker());
+    }
+
+    @Test
+    void editingEncodedPatternDoesNotChangeItsFormalRecipeUntilEncodingSucceeds() throws Exception {
+        Fixture fixture = new Fixture(false);
+        fixture.fakeRecipe();
+        fixture.menu.getRealOutputMarkerSlot().set(new ItemStack(Items.DIAMOND, 4));
+        fixture.menu.encode();
+        ItemStack original = fixture.host.getItemStack().copy();
+        fixture.menu.getProcessingInputSlots()[0].set(new ItemStack(Items.IRON_INGOT, 4));
+        fixture.menu.getProcessingOutputSlots()[0].set(new ItemStack(Items.EMERALD, 4));
+        fixture.menu.getRealOutputMarkerSlot().set(ItemStack.EMPTY);
+        fixture.menu.broadcastChanges();
+        fixture.menu.encode();
+        fixture.assertEncodingError("missing_marker");
+        Pp2mpEncodingTermMenu reopened = fixture.open(0);
+        Assertions.assertEquals(Items.IRON_INGOT, reopened.getProcessingInputSlots()[0].getItem().getItem());
+        Assertions.assertEquals(Items.EMERALD, reopened.getProcessingOutputSlots()[0].getItem().getItem());
+        Assertions.assertNull(reopened.getRealOutputMarker());
+        ItemStack formalData = fixture.host.getItemStack().copy();
+        formalData.remove(ComponentRegistry.PATTERN_DRAFT);
+        Assertions.assertTrue(ItemStack.matches(original, formalData));
+        reopened.getRealOutputMarkerSlot().set(new ItemStack(Items.DIAMOND, 4));
+        reopened.encode();
+        Assertions.assertFalse(fixture.host.getItemStack().has(ComponentRegistry.PATTERN_DRAFT));
+        Assertions.assertFalse(ItemStack.matches(original, fixture.host.getItemStack()));
+    }
+
+    @Test
+    void idleMenusDoNotWriteDraftAndStaleHostsCannotOverwriteReplacementStacks() throws Exception {
+        Fixture fixture = new Fixture(false);
+        fixture.menu.broadcastChanges();
+        fixture.host.tick();
+        Assertions.assertFalse(fixture.host.getItemStack().has(ComponentRegistry.PATTERN_DRAFT));
+        fixture.menu.getProcessingInputSlots()[0].set(new ItemStack(Items.STONE));
+        fixture.host.tick();
+        Pp2mpPatternDraft draft = fixture.host.getItemStack().get(ComponentRegistry.PATTERN_DRAFT);
+        Assertions.assertNotNull(draft);
+        fixture.menu.broadcastChanges();
+        fixture.host.tick();
+        Assertions.assertSame(draft, fixture.host.getItemStack().get(ComponentRegistry.PATTERN_DRAFT));
+        fixture.menu.getProcessingInputSlots()[0].set(new ItemStack(Items.DIRT));
+        ItemStack replacement = new ItemStack(ItemRegistry.PP2MP_PATTERN.get(), 32);
+        fixture.player.getInventory().setItem(0, replacement);
+        fixture.menu.removed(fixture.player);
+        Assertions.assertFalse(replacement.has(ComponentRegistry.PATTERN_DRAFT));
+        Assertions.assertEquals(32, replacement.getCount());
+    }
+
+    @Test
+    void outputOnlyAndEmptySlotConfigurationDraftsAlsoSurviveReopening() throws Exception {
+        Fixture fixture = new Fixture(false);
+        fixture.menu.setOutputAttr(5, Direction.EAST, MaterialOutputMode.DROP);
+        Pp2mpEncodingTermMenu configurationOnly = fixture.open(0);
+        Assertions.assertEquals(MaterialOutputMode.DROP, configurationOnly.mode(5));
+        Assertions.assertEquals(Direction.EAST, configurationOnly.outputDirection(5));
+        configurationOnly.getProcessingOutputSlots()[2].set(new ItemStack(Items.DIAMOND, 32));
+        Pp2mpEncodingTermMenu outputOnly = fixture.open(0);
+        Assertions.assertFalse(outputOnly.getProcessingInputSlots()[0].hasItem());
+        Assertions.assertFalse(outputOnly.getProcessingOutputSlots()[0].hasItem());
+        Assertions.assertEquals(32, outputOnly.getProcessingOutputSlots()[2].getItem().getCount());
+        Assertions.assertFalse(Pp2mpPatternItem.hasPatternData(fixture.host.getItemStack()));
+    }
+
+    @Test
+    void clientDraftChangesNeverWriteItemComponents() throws Exception {
+        Fixture fixture = new Fixture(false);
+        Mockito.when(fixture.level.isClientSide()).thenReturn(true);
+        Pp2mpPatternMenuHost clientHost = new Pp2mpPatternMenuHost(
+                ItemRegistry.PP2MP_PATTERN.get(), fixture.player, MenuLocators.forInventorySlot(0), null);
+        clientHost.getLogic().getEncodedInputInv().setStack(0, new GenericStack(Pp2mpPatternMenuHostTest.MATERIAL, 16));
+        clientHost.setOutputAttr(MaterialOutputAttr.EMPTY.withMode(1, MaterialOutputMode.DROP));
+        clientHost.getRealOutputMarker().setStack(0, new GenericStack(AEItemKey.of(Items.DIAMOND), 4));
+        clientHost.tick();
+        clientHost.saveDraft();
+        Assertions.assertFalse(clientHost.getItemStack().has(ComponentRegistry.PATTERN_DRAFT));
+    }
+
+    @Test
+    void fullInventoryDropsOnlyTheEncodedResultAndKeepsTheRemainingDraft() throws Exception {
+        Fixture fixture = new Fixture(false);
+        fixture.host.getItemStack().setCount(2);
+        for (int slot = 1; slot < fixture.player.getInventory().items.size(); slot++) {
+            fixture.player.getInventory().setItem(slot, new ItemStack(Items.COBBLESTONE, 64));
+        }
+        fixture.fakeRecipe();
+        fixture.menu.getRealOutputMarkerSlot().set(new ItemStack(Items.DIAMOND, 4));
+        fixture.menu.encode();
+        ArgumentCaptor<ItemStack> dropped = ArgumentCaptor.forClass(ItemStack.class);
+        Mockito.verify(fixture.player).drop(dropped.capture(), Mockito.eq(false));
+        Assertions.assertEquals(1, dropped.getValue().getCount());
+        Assertions.assertTrue(Pp2mpPatternItem.hasPatternData(dropped.getValue()));
+        Assertions.assertFalse(dropped.getValue().has(ComponentRegistry.PATTERN_DRAFT));
+        Assertions.assertEquals(1, fixture.host.getItemStack().getCount());
+        Assertions.assertFalse(Pp2mpPatternItem.hasPatternData(fixture.host.getItemStack()));
+        Assertions.assertTrue(fixture.host.getItemStack().has(ComponentRegistry.PATTERN_DRAFT));
+    }
+
+    @Test
+    void draftSnapshotsAreImmutableAndCodecRejectsInvalidAmountsAndSlotCounts() throws Exception {
+        Fixture fixture = new Fixture(false);
+        List<GenericStack> inputs = new ArrayList<>();
+        inputs.add(new GenericStack(Pp2mpPatternMenuHostTest.MATERIAL, 4));
+        inputs.add(null);
+        Pp2mpPatternDraft draft = new Pp2mpPatternDraft(inputs, List.of(), MaterialOutputAttr.EMPTY, 1, Optional.empty());
+        inputs.set(0, null);
+        Assertions.assertNotNull(draft.inputs().getFirst());
+        Assertions.assertThrows(UnsupportedOperationException.class, () -> draft.inputs().set(0, null));
+        RegistryAccess registries = RegistryAccess.fromRegistryOfRegistries(BuiltInRegistries.REGISTRY);
+        CompoundTag encoded = Assertions.assertInstanceOf(CompoundTag.class, Pp2mpPatternDraft.CODEC.encodeStart(
+                registries.createSerializationContext(NbtOps.INSTANCE), draft).getOrThrow());
+        encoded.putLong("batch_count", 0);
+        Assertions.assertTrue(Pp2mpPatternDraft.CODEC.parse(
+                registries.createSerializationContext(NbtOps.INSTANCE), encoded).error().isPresent());
+        Pp2mpPatternDraft oversized = new Pp2mpPatternDraft(
+                Collections.nCopies(fixture.menu.getProcessingInputSlots().length + 1, null),
+                List.of(), MaterialOutputAttr.EMPTY, 1, Optional.empty());
+        Assertions.assertTrue(Pp2mpPatternDraft.CODEC.encodeStart(
+                registries.createSerializationContext(NbtOps.INSTANCE), oversized).error().isPresent());
+        Pp2mpPatternDraft invalidAmount = new Pp2mpPatternDraft(
+                List.of(new GenericStack(Pp2mpPatternMenuHostTest.MATERIAL, -1)),
+                List.of(), MaterialOutputAttr.EMPTY, 1, Optional.empty());
+        Assertions.assertTrue(Pp2mpPatternDraft.CODEC.encodeStart(
+                registries.createSerializationContext(NbtOps.INSTANCE), invalidAmount).error().isPresent());
+    }
+
     private static final class Fixture {
-        private final Player player = Mockito.mock(Player.class);
+        private final Thread serverThread = Thread.currentThread();
+        private final MinecraftServer server = Mockito.mock(MinecraftServer.class);
+        private final Player player;
         private final Level level = Mockito.mock(Level.class);
         private final InWorldGridNode node = Mockito.mock(InWorldGridNode.class);
         private final IInWorldGridNodeHost nodeHost = Mockito.mock(IInWorldGridNodeHost.class);
@@ -476,14 +950,25 @@ class Pp2mpPatternMenuHostTest {
         private final MEStorage inventory;
         private final IEnergySource energy;
         private double availableEnergy = 100;
+        private int menuId = 1;
 
         private Fixture(boolean connected) throws Exception {
+            this(connected, false);
+        }
+
+        private Fixture(boolean connected, boolean nativeMenus) throws Exception {
+            this.player = nativeMenus ? Mockito.mock(ServerPlayer.class) : Mockito.mock(Player.class);
             Inventory playerInventory = new Inventory(this.player);
             RecipeManager recipes = Mockito.mock(RecipeManager.class);
             Mockito.when(this.player.level()).thenReturn(this.level);
             Mockito.when(this.player.getCommandSenderWorld()).thenReturn(this.level);
             Mockito.when(this.player.getInventory()).thenReturn(playerInventory);
+            Mockito.when(this.player.registryAccess())
+                    .thenReturn(RegistryAccess.fromRegistryOfRegistries(BuiltInRegistries.REGISTRY));
             Mockito.when(this.level.getRecipeManager()).thenReturn(recipes);
+            Mockito.when(this.level.getServer()).thenReturn(this.server);
+            Mockito.when(this.level.isLoaded(Pp2mpPatternMenuHostTest.TARGET)).thenReturn(true);
+            Mockito.when(this.server.isSameThread()).thenAnswer(invocation -> Thread.currentThread() == this.serverThread);
             Pp2mpPatternItem item = ItemRegistry.PP2MP_PATTERN.get();
             playerInventory.setItem(0, new ItemStack(item));
             this.stock.setStack(0, new GenericStack(Pp2mpPatternMenuHostTest.MATERIAL, 64));
@@ -512,12 +997,50 @@ class Pp2mpPatternMenuHostTest {
                     });
             BlockHitResult hit = connected ? new BlockHitResult(Vec3.atCenterOf(Pp2mpPatternMenuHostTest.TARGET),
                     Direction.UP, Pp2mpPatternMenuHostTest.TARGET, false) : null;
-            this.host = new Pp2mpPatternMenuHost(item, this.player, MenuLocators.forInventorySlot(0), hit);
+            ItemMenuHostLocator locator = MenuLocators.forInventorySlot(0);
+            if (connected) {
+                Mockito.when(this.player.getItemInHand(InteractionHand.MAIN_HAND)).thenReturn(playerInventory.getItem(0));
+                UseOnContext context = Mockito.mock(UseOnContext.class);
+                Mockito.when(context.getPlayer()).thenReturn(this.player);
+                Mockito.when(context.getHand()).thenReturn(InteractionHand.MAIN_HAND);
+                Mockito.when(context.getClickLocation()).thenReturn(Vec3.atCenterOf(Pp2mpPatternMenuHostTest.TARGET));
+                Mockito.when(context.getClickedPos()).thenReturn(Pp2mpPatternMenuHostTest.TARGET);
+                Mockito.when(context.getHorizontalDirection()).thenReturn(Direction.UP);
+                locator = MenuLocators.forItemUseContext(context);
+            }
+            this.host = new Pp2mpPatternMenuHost(item, this.player, locator, hit);
             this.menu = new Pp2mpEncodingTermMenu(1, playerInventory, this.host);
+            this.menu.setLocator(locator);
+            this.player.containerMenu = this.menu;
+            if (this.player instanceof ServerPlayer serverPlayer) {
+                serverPlayer.connection = Mockito.mock(ServerGamePacketListenerImpl.class);
+                Mockito.when(serverPlayer.openMenu(Mockito.any(MenuProvider.class),
+                                Mockito.<Consumer<RegistryFriendlyByteBuf>>any()))
+                        .thenAnswer(invocation -> {
+                            MenuProvider provider = invocation.getArgument(0, MenuProvider.class);
+                            this.player.containerMenu.removed(this.player);
+                            this.player.containerMenu = provider.createMenu(++this.menuId, playerInventory, this.player);
+                            Assertions.assertNotNull(this.player.containerMenu);
+                            return OptionalInt.of(this.menuId);
+                        });
+            }
             this.inventory = this.host.getInventory();
             Field energyField = MEStorageMenu.class.getDeclaredField("energySource");
             energyField.setAccessible(true);
             this.energy = IEnergySource.class.cast(energyField.get(this.menu));
+        }
+
+        private Pp2mpEncodingTermMenu open(int slot) {
+            ItemMenuHostLocator locator = MenuLocators.forInventorySlot(slot);
+            Pp2mpPatternMenuHost reopenedHost = locator.locate(this.player, Pp2mpPatternMenuHost.class);
+            Assertions.assertNotNull(reopenedHost);
+            if (this.player.containerMenu != null) {
+                this.player.containerMenu.removed(this.player);
+            }
+            Pp2mpEncodingTermMenu reopened = new Pp2mpEncodingTermMenu(++this.menuId, this.player.getInventory(), reopenedHost);
+            reopened.setLocator(locator);
+            this.player.containerMenu = reopened;
+            return reopened;
         }
 
         private void setDistanceSquared(double distance) {
@@ -544,6 +1067,8 @@ class Pp2mpPatternMenuHostTest {
 
         private void assertDisconnected() {
             Assertions.assertNull(this.host.getActionableNode());
+            ICraftingSimulationRequester requester = this.menu::getActionSource;
+            Assertions.assertNull(Assertions.assertTimeoutPreemptively(Duration.ofSeconds(5), requester::getGridNode));
             Assertions.assertNull(this.host.getGrid());
             Assertions.assertFalse(this.host.getLinkStatus().connected());
             Assertions.assertTrue(this.inventory.getAvailableStacks().isEmpty());

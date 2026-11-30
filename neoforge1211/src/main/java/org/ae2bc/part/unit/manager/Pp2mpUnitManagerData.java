@@ -112,7 +112,8 @@ public class Pp2mpUnitManagerData extends Pp2mpTaskData implements ConfigCenter<
                 UnitPageAttrCodec.breakPickup(unit),
                 UnitPageAttrCodec.outputPortMode(unit),
                 UnitPageAttrCodec.redstonePortParam(unit),
-                GeneralPageAttrCodec.extractionParam(general), GeneralPageAttrCodec.blocking(general)
+                GeneralPageAttrCodec.extractionParam(general), GeneralPageAttrCodec.blocking(general),
+                GeneralPageAttrCodec.inputPrecheck(general)
         );
     }
 
@@ -173,7 +174,9 @@ public class Pp2mpUnitManagerData extends Pp2mpTaskData implements ConfigCenter<
                 unit.breakPickup(),
                 unit.outputPortMode(),
                 unit.redstonePortParam(),
-                general.extractionParam(), general.blocking()
+                general.extractionParam(),
+                general.blocking(),
+                general.inputPrecheck()
         );
 
         return oldSync != this.syncEnabled || !previous.equals(this.config);

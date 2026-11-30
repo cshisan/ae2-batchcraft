@@ -9,6 +9,7 @@ import net.minecraft.client.gui.components.AbstractWidget;
 import net.minecraft.client.gui.components.Tooltip;
 import net.minecraft.network.chat.Component;
 import org.ae2bc.client.screen.component.FeatureComponent;
+import org.ae2bc.client.screen.component.SelectableAE2Button;
 import org.ae2bc.core.screen.Route;
 
 import java.util.ArrayList;
@@ -67,6 +68,19 @@ public abstract class AbstractPp2mpPage implements Pp2mpPage {
     protected final AE2Button addButton(String id, Component message) {
         return this.addButton(id, message, () -> {
         });
+    }
+
+    /* 注册需要在同步只读时显示当前选项的配置按钮。 */
+    protected final SelectableAE2Button addSelectableButton(String id, Component message, Runnable onPress) {
+        return this.addWidget(id, new SelectableAE2Button(message, onPress), SelectableAE2Button.class);
+    }
+
+    protected final SelectableAE2Button addSelectableButton(
+            String id, Component message, Component tooltip, Runnable onPress
+    ) {
+        SelectableAE2Button button = this.addSelectableButton(id, message, onPress);
+        button.setTooltip(Tooltip.create(tooltip));
+        return button;
     }
 
     protected final <W extends AbstractWidget> W addWidget(String id, W widget, Class<W> clazz) {

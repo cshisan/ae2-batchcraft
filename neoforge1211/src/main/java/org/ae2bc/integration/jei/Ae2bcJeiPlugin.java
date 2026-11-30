@@ -22,10 +22,10 @@ public final class Ae2bcJeiPlugin implements IModPlugin {
         return ID;
     }
 
-    /* 注册模组简称，使 JEI 的模组搜索支持 @ae2bc。 */
+    /* 注册模组简称，使 JEI 的模组搜索支持 @ae2bc 和 @aebc。 */
     @Override
     public void registerModInfo(@NonNull IModInfoRegistration registration) {
-        registration.addModAliases(Ae2bcMod.MOD_ID, "ae2bc", "batchcraft");
+        registration.addModAliases(Ae2bcMod.MOD_ID, "ae2bc", "aebc", "batchcraft", "aebatchcraft");
     }
 
     @Override

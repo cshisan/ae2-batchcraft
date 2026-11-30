@@ -5,11 +5,11 @@ import appeng.api.implementations.menuobjects.IMenuItem;
 import appeng.api.implementations.menuobjects.ItemMenuHost;
 import appeng.api.networking.GridHelper;
 import appeng.api.networking.IGridNode;
-import appeng.api.stacks.AEItemKey;
 import appeng.api.stacks.GenericStack;
 import appeng.core.definitions.AEItems;
-import appeng.crafting.pattern.AEProcessingPattern;
 import appeng.crafting.pattern.EncodedPatternItem;
+import appeng.crafting.pattern.EncodedProcessingPattern;
+import appeng.menu.AEBaseMenu;
 import appeng.menu.MenuOpener;
 import appeng.menu.locator.ItemMenuHostLocator;
 import appeng.menu.locator.MenuLocators;
@@ -42,6 +42,7 @@ import org.jspecify.annotations.NonNull;
 
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Objects;
 
 public final class Pp2mpPatternItem extends EncodedPatternItem<Pp2mpPatternDetails> implements IMenuItem {
     public Pp2mpPatternItem() {
@@ -135,24 +136,19 @@ public final class Pp2mpPatternItem extends EncodedPatternItem<Pp2mpPatternDetai
         }
     }
 
-    /* 添加输出配置提示 */
+    /* 直接读取正式样板的槽位数据，避免为提示再次合并解析配方。 */
     private void appendMaterialOutputAttr(ItemStack stack, List<Component> lines) {
-        AEItemKey definition = AEItemKey.of(stack);
-        if (definition == null || definition.get(AEComponents.ENCODED_PROCESSING_PATTERN) == null) {
-            return;
-        }
         MaterialOutputAttr config = stack.get(ComponentRegistry.MATERIAL_OUTPUT_CONFIG);
-        if (config == null || config.isEmpty()) {
+        if (stack.isEmpty() || config == null || config.isEmpty()) {
             return;
         }
-        AEProcessingPattern processingPattern;
-        try {
-            processingPattern = new AEProcessingPattern(definition);
-        } catch (RuntimeException exception) {
+        EncodedProcessingPattern encodedPattern = stack.get(AEComponents.ENCODED_PROCESSING_PATTERN);
+        if (encodedPattern == null || encodedPattern.containsMissingContent()
+                || encodedPattern.sparseInputs().stream().allMatch(Objects::isNull)
+                || encodedPattern.sparseOutputs().stream().allMatch(Objects::isNull)) {
             return;
         }
-        boolean addedHeader = false;
-        List<GenericStack> inputs = processingPattern.getSparseInputs();
+        List<GenericStack> inputs = encodedPattern.sparseInputs();
         int lastSlot = inputs.size() - 1;
         while (lastSlot >= 0 && inputs.get(lastSlot) == null) {
             lastSlot--;
@@ -167,11 +163,6 @@ public final class Pp2mpPatternItem extends EncodedPatternItem<Pp2mpPatternDetai
             if (mode == MaterialOutputMode.NORMAL && direction == null) {
                 continue;
             }
-            if (!addedHeader) {
-                lines.add(Component.translatable("tooltip.ae2_batchcraft.material_output_config")
-                        .withStyle(ChatFormatting.GRAY));
-                addedHeader = true;
-            }
             Component directionName = Component.translatable(
                     direction == null
                             ? "gui.ae2_batchcraft.direction.auto"
@@ -180,19 +171,15 @@ public final class Pp2mpPatternItem extends EncodedPatternItem<Pp2mpPatternDetai
             Component modeName = Component.translatable(
                     "gui.ae2_batchcraft.pattern.output_mode." + mode.name());
             if (input != null && mode == MaterialOutputMode.FAKE_CRAFTING_CONVERTER) {
-                lines.add(Component.literal("  ").append(
-                        Component.translatable("tooltip.ae2_batchcraft.fake_crafting_converter_input.entry",
-                                input.what().getDisplayName()).withStyle(ChatFormatting.GRAY)
-                ));
+                lines.add(Component.translatable("tooltip.ae2_batchcraft.fake_crafting_converter_input.entry",
+                        input.what().getDisplayName()).withStyle(ChatFormatting.GRAY));
             } else {
                 Component inputName = input == null
                         ? Component.translatable("gui.ae2_batchcraft.pattern.empty_input_slot", slot + 1)
                         : input.what().getDisplayName();
-                lines.add(Component.literal("  ").append(
-                        Component.translatable("tooltip.ae2_batchcraft.material_output_config.entry",
-                                        inputName, directionName, modeName)
-                                .withStyle(ChatFormatting.GRAY)
-                ));
+                lines.add(Component.translatable("tooltip.ae2_batchcraft.material_output_config.entry",
+                                inputName, directionName, modeName)
+                        .withStyle(ChatFormatting.GRAY));
             }
         }
     }
@@ -233,8 +220,13 @@ public final class Pp2mpPatternItem extends EncodedPatternItem<Pp2mpPatternDetai
         return InteractionResult.SUCCESS;
     }
 
+    /* 新子菜单会先于旧菜单关闭而创建，必须提前提交草稿。 */
     @Override
     public @NonNull ItemMenuHost<?> getMenuHost(Player player, ItemMenuHostLocator locator, @Nullable BlockHitResult hitResult) {
+        if (player.containerMenu instanceof AEBaseMenu menu
+                && menu.getTarget() instanceof Pp2mpPatternMenuHost host) {
+            host.saveDraft();
+        }
         return new Pp2mpPatternMenuHost(this, player, locator, hitResult);
     }
 

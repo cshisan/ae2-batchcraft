@@ -1,4 +1,7 @@
 {
+  "gui.ae2_batchcraft.input_precheck.title": "Input Precheck",
+  "gui.ae2_batchcraft.input_precheck.enabled": "Input Precheck: Enabled\nChecks whether the target can accept the materials.\nRejects the job if it cannot.",
+  "gui.ae2_batchcraft.input_precheck.disabled": "Input Precheck: Disabled\nBuffers materials and delivers them as the target becomes available.\nUnsuitable materials or targets may leave the job waiting indefinitely.",
   "gui.ae2_batchcraft.page.unit.feeding_mode.title": "Output Ports - Feeding Mode",
   "gui.ae2_batchcraft.feeding_mode.title": "Feeding Mode",
   "gui.ae2_batchcraft.feeding_mode.normal": "Normal",
@@ -249,9 +252,8 @@
   "tooltip.ae2_batchcraft.task_state": "Task: %s",
   "tooltip.ae2_batchcraft.task_state.idle": "idle",
   "tooltip.ae2_batchcraft.task_state.working": "working",
-  "tooltip.ae2_batchcraft.pp2mp_config": "PP2MP Configuration",
+  "tooltip.ae2_batchcraft.pp2mp_config": "Pattern P2MP Output Configuration",
   "tooltip.ae2_batchcraft.pattern_batch_count": "Batch Count: %s",
-  "tooltip.ae2_batchcraft.material_output_config": "Pattern P2MP Output Configuration",
   "tooltip.ae2_batchcraft.material_output_config.entry": "%1$s: %2$s·%3$s",
   "tooltip.ae2_batchcraft.fake_crafting_converter_input.entry": "%s: fake crafting input",
   "gui.ae2_batchcraft.pattern.real_output_marker": "Real Output Marker",

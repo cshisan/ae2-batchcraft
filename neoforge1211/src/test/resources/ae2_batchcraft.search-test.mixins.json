@@ -1,0 +1,12 @@
+{
+  "required": true,
+  "minVersion": "0.8",
+  "package": "org.ae2bc.mixin",
+  "compatibilityLevel": "JAVA_21",
+  "mixins": [
+    "ModSearchPredicateMixin"
+  ],
+  "injectors": {
+    "defaultRequire": 1
+  }
+}

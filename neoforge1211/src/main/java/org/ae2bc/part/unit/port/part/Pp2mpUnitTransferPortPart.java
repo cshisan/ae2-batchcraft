@@ -28,12 +28,17 @@ public class Pp2mpUnitTransferPortPart extends Pp2mpUnitOutputTypePortPart {
         return this.sendTarget.insert(what, amount, mode, this.actionSource);
     }
 
-    /* 通过端口资格检查后只执行共享容量模拟，不提前投递材料。 */
+    /* 关闭预检仅要求对应存储接口存在，开启时共享容量模拟，均不提前投料。 */
     public long reserve(
             Pp2mpUnitManagerPart manager, GenericStack stack, MaterialOutputMode form, Pp2mpInsertPlan plan
     ) {
-        return this.canOutput(manager, stack, form)
-                ? this.sendTarget.reserve(plan, stack.what(), stack.amount(), this.actionSource) : 0;
+        if (!this.canOutput(manager, stack, form)) {
+            return 0;
+        }
+        if (!this.data.isInputPrecheck()) {
+            return this.sendTarget.findStorage(stack.what().getType()) != null ? stack.amount() : 0;
+        }
+        return this.sendTarget.reserve(plan, stack.what(), stack.amount(), this.actionSource);
     }
 
     @Override

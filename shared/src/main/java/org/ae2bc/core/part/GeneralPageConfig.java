@@ -15,13 +15,21 @@ public class GeneralPageConfig {
     private final ReturnMode returnMode;
     private final ProductExtractionParam extractionParam;
     private final boolean blocking;
+    private final boolean inputPrecheck;
 
     public GeneralPageConfig(ReturnMode returnMode, ProductExtractionParam extractionParam) {
         this(returnMode, extractionParam, true);
     }
 
     public GeneralPageConfig(ReturnMode returnMode, ProductExtractionParam extractionParam, boolean blocking) {
+        this(returnMode, extractionParam, blocking, true);
+    }
+
+    public GeneralPageConfig(
+            ReturnMode returnMode, ProductExtractionParam extractionParam, boolean blocking, boolean inputPrecheck
+    ) {
         this.blocking = blocking;
+        this.inputPrecheck = inputPrecheck;
         this.returnMode = Utils.null2default(returnMode, ReturnMode.UNBLOCKED);
         this.extractionParam = ProductExtractionParam.of(
                 (short) Utils.clamp(
@@ -38,6 +46,10 @@ public class GeneralPageConfig {
     }
 
     public GeneralPageConfig withBlocking(boolean blocking) {
-        return new GeneralPageConfig(this.returnMode, this.extractionParam, blocking);
+        return new GeneralPageConfig(this.returnMode, this.extractionParam, blocking, this.inputPrecheck);
+    }
+
+    public GeneralPageConfig withInputPrecheck(boolean inputPrecheck) {
+        return new GeneralPageConfig(this.returnMode, this.extractionParam, this.blocking, inputPrecheck);
     }
 }

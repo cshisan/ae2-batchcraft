@@ -33,61 +33,89 @@ public final class Pp2mpInsertPlan {
 
     /* 同一个空槽不能被本次计划的两种材料重复占用。 */
     public long reserve(IItemHandler handler, AEItemKey key, long amount) {
-        Slots plan = this.slots().computeIfAbsent(handler, ignored -> new Slots(handler.getSlots()));
+        Slots plan = this.slots == null ? null : this.slots.get(handler);
+        int count = plan == null ? handler.getSlots() : plan.keys.length;
         long remaining = amount;
-        for (int slot = 0; slot < plan.keys.length && remaining > 0; slot++) {
+        for (int slot = 0; slot < count && remaining > 0; slot++) {
             ItemStack current = handler.getStackInSlot(slot);
-            if ((!current.isEmpty() && !key.matches(current)) || !plan.accepts(slot, key)) {
+            if ((!current.isEmpty() && !key.matches(current)) || (plan != null && !plan.accepts(slot, key))) {
                 continue;
             }
-            int requested = (int) Math.min(Integer.MAX_VALUE, Utils.saturatingAdd(remaining, plan.amounts[slot]));
+            long previous = plan == null ? 0 : plan.amounts[slot];
+            int requested = (int) Math.min(Integer.MAX_VALUE, Utils.saturatingAdd(remaining, previous));
             ItemStack rejected = handler.insertItem(slot, key.toStack(requested), true);
-            long available = Math.max(0, requested - rejected.getCount() - plan.amounts[slot]);
+            long available = Math.max(0, requested - rejected.getCount() - previous);
             long used = Math.min(remaining, available);
-            plan.reserve(slot, key, used);
-            remaining -= used;
+            if (used > 0) {
+                if (plan == null) {
+                    plan = new Slots(count);
+                    this.slots().put(handler, plan);
+                }
+                plan.reserve(slot, key, used);
+                remaining -= used;
+            }
         }
         return amount - remaining;
     }
 
     /* 同时遵守整组 fill 模拟和各槽过滤、容量；模拟不会锁定机器。 */
     public long reserve(IFluidHandler handler, AEFluidKey key, long amount) {
-        if (this.fluids == null) {
-            this.fluids = new IdentityHashMap<>();
-        }
-        Map<AEKey, Long> reserved = this.fluids.computeIfAbsent(handler, ignored -> new HashMap<>());
-        long previous = reserved.getOrDefault(key, 0L);
+        Map<AEKey, Long> reserved = this.fluids == null ? null : this.fluids.get(handler);
+        long previous = reserved == null ? 0 : reserved.getOrDefault(key, 0L);
         int requested = (int) Math.min(Integer.MAX_VALUE, Utils.saturatingAdd(previous, amount));
         long available = Math.max(0, handler.fill(key.toStack(requested), IFluidHandler.FluidAction.SIMULATE) - previous);
         long remaining = Math.min(amount, available);
         long accepted = remaining;
-        Slots plan = this.slots().computeIfAbsent(handler, ignored -> new Slots(handler.getTanks()));
-        for (int slot = 0; slot < plan.keys.length && remaining > 0; slot++) {
+        Slots plan = this.slots == null ? null : this.slots.get(handler);
+        int count = plan == null ? handler.getTanks() : plan.keys.length;
+        for (int slot = 0; slot < count && remaining > 0; slot++) {
             FluidStack current = handler.getFluidInTank(slot);
-            if ((!current.isEmpty() && !key.equals(AEFluidKey.of(current))) || !plan.accepts(slot, key)
+            if ((!current.isEmpty() && !key.equals(AEFluidKey.of(current))) || (plan != null && !plan.accepts(slot, key))
                     || !handler.isFluidValid(slot, key.toStack(1))) {
                 continue;
             }
-            long capacity = Math.max(0L, (long) handler.getTankCapacity(slot) - current.getAmount() - plan.amounts[slot]);
+            long capacity = Math.max(0L, (long) handler.getTankCapacity(slot) - current.getAmount()
+                    - (plan == null ? 0 : plan.amounts[slot]));
             long used = Math.min(remaining, capacity);
-            plan.reserve(slot, key, used);
-            remaining -= used;
+            if (used > 0) {
+                if (plan == null) {
+                    plan = new Slots(count);
+                    this.slots().put(handler, plan);
+                }
+                plan.reserve(slot, key, used);
+                remaining -= used;
+            }
         }
         accepted -= remaining;
-        reserved.put(key, previous + accepted);
+        if (accepted > 0) {
+            if (reserved == null) {
+                if (this.fluids == null) {
+                    this.fluids = new IdentityHashMap<>();
+                }
+                reserved = new HashMap<>();
+                this.fluids.put(handler, reserved);
+            }
+            reserved.put(key, previous + accepted);
+        }
         return accepted;
     }
 
     /* shortcut: 通用 AE 存储没有跨类型容量事务，实际插入差额仍由原任务保管。 */
     public long reserve(MEStorage storage, AEKey key, long amount, IActionSource source) {
-        if (this.generic == null) {
-            this.generic = new IdentityHashMap<>();
-        }
-        Map<AEKey, Long> reserved = this.generic.computeIfAbsent(storage, ignored -> new HashMap<>());
-        long previous = reserved.getOrDefault(key, 0L);
+        Map<AEKey, Long> reserved = this.generic == null ? null : this.generic.get(storage);
+        long previous = reserved == null ? 0 : reserved.getOrDefault(key, 0L);
         long requested = Utils.saturatingAdd(previous, amount);
         long accepted = Math.clamp(storage.insert(key, requested, Actionable.SIMULATE, source) - previous, 0, amount);
-        reserved.put(key, previous + accepted);
+        if (accepted > 0) {
+            if (reserved == null) {
+                if (this.generic == null) {
+                    this.generic = new IdentityHashMap<>();
+                }
+                reserved = new HashMap<>();
+                this.generic.put(storage, reserved);
+            }
+            reserved.put(key, previous + accepted);
+        }
         return accepted;
     }
 
@@ -105,10 +133,8 @@ public final class Pp2mpInsertPlan {
         }
 
         private void reserve(int slot, AEKey key, long amount) {
-            if (amount > 0) {
-                this.keys[slot] = key;
-                this.amounts[slot] += amount;
-            }
+            this.keys[slot] = key;
+            this.amounts[slot] += amount;
         }
     }
 }

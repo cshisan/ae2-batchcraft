@@ -36,16 +36,16 @@ public class InputConfig {
                     ProductExtractionConfigConstants.QUANTITY_DEFAULT
             ),
             TaskAllocationMode.ROUND_ROBIN,
-            TaskSplitMode.FULL, true
+            TaskSplitMode.FULL, true, true
     );
 
     InputConfig(
             ReturnMode returnMode, boolean productExtraction, boolean breakPickup,
             OutputPortMode outputPortMode, RedstonePortParam redstonePortParam, ProductExtractionParam extractionParam,
             TaskAllocationMode taskAllocationMode,
-            TaskSplitMode taskSplitMode, boolean blocking
+            TaskSplitMode taskSplitMode, boolean blocking, boolean inputPrecheck
     ) {
-        this.general = new GeneralPageConfig(returnMode, extractionParam, blocking);
+        this.general = new GeneralPageConfig(returnMode, extractionParam, blocking, inputPrecheck);
         this.output = new OutputPageConfig(productExtraction);
         this.unit = new UnitPageConfig(breakPickup, outputPortMode, redstonePortParam);
         this.taskAllocationMode = taskAllocationMode == null
@@ -61,7 +61,7 @@ public class InputConfig {
                 config.unit.outputPortMode(),
                 config.unit.redstonePortParam(), config.general.extractionParam(),
                 config.taskAllocationMode,
-                config.taskSplitMode, config.general.blocking()
+                config.taskSplitMode, config.general.blocking(), config.general.inputPrecheck()
         );
     }
 
@@ -73,19 +73,20 @@ public class InputConfig {
                 general.returnMode(),
                 output.productExtraction(), unit.breakPickup(),
                 unit.outputPortMode(),
-                unit.redstonePortParam(), general.extractionParam(), taskAllocationMode, taskSplitMode, general.blocking()
+                unit.redstonePortParam(), general.extractionParam(), taskAllocationMode, taskSplitMode,
+                general.blocking(), general.inputPrecheck()
         );
     }
 
     public static InputConfig restore(
             ReturnMode returnMode, boolean productExtraction, boolean breakPickup,
             OutputPortMode outputPortMode, RedstonePortParam redstonePortParam, ProductExtractionParam extractionParam,
-            TaskAllocationMode taskAllocationMode, TaskSplitMode taskSplitMode, boolean blocking
+            TaskAllocationMode taskAllocationMode, TaskSplitMode taskSplitMode, boolean blocking, boolean inputPrecheck
     ) {
         return new InputConfig(
                 returnMode, productExtraction, breakPickup,
                 outputPortMode,
-                redstonePortParam, extractionParam, taskAllocationMode, taskSplitMode, blocking
+                redstonePortParam, extractionParam, taskAllocationMode, taskSplitMode, blocking, inputPrecheck
         );
     }
 
@@ -102,6 +103,7 @@ public class InputConfig {
         private boolean productExtraction;
         private boolean breakPickup;
         private boolean blocking;
+        private boolean inputPrecheck;
         private OutputPortMode outputPortMode;
         private RedstoneMode redstonePortMode;
         private short redstonePortStrength;
@@ -115,6 +117,7 @@ public class InputConfig {
             this.taskSplitMode = config.taskSplitMode;
             this.returnMode = config.general().returnMode();
             this.blocking = config.general().blocking();
+            this.inputPrecheck = config.general().inputPrecheck();
             this.productExtraction = config.output().productExtraction();
             this.breakPickup = config.unit().breakPickup();
             this.outputPortMode = config.unit().outputPortMode();
@@ -139,7 +142,7 @@ public class InputConfig {
                             this.redstonePortPulseWidth, this.redstonePortPulsePeriod
                     ),
                     ProductExtractionParam.of(this.productExtractionInterval, this.productExtractionQuantity),
-                    this.taskAllocationMode, this.taskSplitMode, this.blocking
+                    this.taskAllocationMode, this.taskSplitMode, this.blocking, this.inputPrecheck
             );
         }
     }

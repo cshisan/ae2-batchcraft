@@ -8,21 +8,35 @@ import appeng.api.networking.IManagedGridNode;
 import appeng.api.networking.security.IActionSource;
 import appeng.api.parts.IPartHost;
 import appeng.api.stacks.AEItemKey;
+import appeng.api.stacks.AEFluidKey;
 import appeng.api.stacks.AEKey;
 import appeng.api.stacks.AEKeyType;
 import appeng.api.stacks.GenericStack;
 import appeng.api.stacks.KeyCounter;
 import appeng.api.storage.MEStorage;
+import appeng.parts.AEBasePart;
 import net.minecraft.core.BlockPos;
+import net.minecraft.core.HolderLookup;
+import net.minecraft.core.RegistryAccess;
+import net.minecraft.core.registries.BuiltInRegistries;
+import net.minecraft.nbt.CompoundTag;
 import net.minecraft.core.Direction;
 import net.minecraft.core.component.DataComponents;
 import net.minecraft.network.chat.Component;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.item.Items;
+import net.minecraft.world.level.Level;
 import net.minecraft.world.level.block.Blocks;
 import net.minecraft.world.level.block.entity.ChestBlockEntity;
+import net.minecraft.world.level.material.Fluids;
+import net.neoforged.neoforge.capabilities.Capabilities;
+import net.neoforged.neoforge.fluids.FluidStack;
+import net.neoforged.neoforge.fluids.capability.IFluidHandler;
+import net.neoforged.neoforge.fluids.capability.templates.FluidTank;
+import net.neoforged.neoforge.items.ItemStackHandler;
 import org.ae2bc.core.part.InputConfig;
+import org.ae2bc.core.dispatch.TaskSplitMode;
 import org.ae2bc.core.pattern.MaterialOutputMode;
 import org.ae2bc.core.unit.ReturnMode;
 import org.ae2bc.core.unit.UnitPortType;
@@ -37,6 +51,7 @@ import org.ae2bc.part.input.Pp2mpInputPart;
 import appeng.api.crafting.IPatternDetails;
 import appeng.api.crafting.PatternDetailsHelper;
 import org.ae2bc.pattern.PatternTestSupport;
+import org.ae2bc.pattern.PatternTestSupport.ScaledPattern;
 import org.ae2bc.pattern.MaterialOutputAttr;
 import org.ae2bc.pattern.Pp2mpPatternDetails;
 import org.ae2bc.pattern.Pp2mpPatternItem;
@@ -49,7 +64,9 @@ import org.ae2bc.part.unit.manager.Pp2mpUnitManagerLogic;
 import org.ae2bc.part.unit.manager.Pp2mpUnitManagerPart;
 import org.ae2bc.part.unit.port.base.Pp2mpUnitOutputTypePortData;
 import org.ae2bc.part.unit.port.base.Pp2mpUnitOutputTypePortPart;
+import org.ae2bc.part.unit.port.part.Pp2mpUnitTransferPortPart;
 import org.ae2bc.registry.BlockRegistry;
+import org.ae2bc.registry.ItemRegistry;
 import org.ae2bc.registry.component.ComponentRegistry;
 import org.ae2bc.storage.ProductExtractor;
 import org.ae2bc.storage.PendingMaterial;
@@ -59,6 +76,7 @@ import org.junit.jupiter.api.Test;
 import org.mockito.Mockito;
 
 import java.util.HashMap;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.LinkedHashMap;
 import java.util.Map;
@@ -70,6 +88,113 @@ import java.util.concurrent.atomic.AtomicLong;
 class TaskLifecycleTest {
     private static final AEKey PRODUCT = AEItemKey.of(Items.DIAMOND);
     private static final AEKey BYPRODUCT = AEItemKey.of(Items.GOLD_INGOT);
+
+    @Test
+    void disabledOutputPrecheckRequiresEveryResourceInterfaceAndSkipsItemAndFluidSimulation() {
+        for (boolean fluidInterface : new boolean[]{false, true}) {
+            Fixture fixture = new Fixture(false);
+            Pp2mpOutputData data = Assertions.assertInstanceOf(Pp2mpOutputData.class, fixture.data);
+            Pp2mpOutputLogic logic = Assertions.assertInstanceOf(Pp2mpOutputLogic.class, fixture.logic);
+            data.apply(InputConfig.builder(InputConfig.DEFAULT).inputPrecheck(false).build());
+            ServerLevel level = fixture.prepareOutput();
+            ItemStackHandler items = Mockito.spy(new ItemStackHandler(1));
+            items.setStackInSlot(0, new ItemStack(Items.DIRT, 64));
+            FluidTank fluids = Mockito.spy(new FluidTank(1000));
+            fluids.setFluid(new FluidStack(Fluids.LAVA, 1000));
+            Mockito.when(level.getCapability(Mockito.eq(Capabilities.ItemHandler.BLOCK),
+                    Mockito.any(BlockPos.class), Mockito.any(Direction.class))).thenReturn(items);
+            if (fluidInterface) {
+                Mockito.when(level.getCapability(Mockito.eq(Capabilities.FluidHandler.BLOCK),
+                        Mockito.any(BlockPos.class), Mockito.any(Direction.class))).thenReturn(fluids);
+            }
+            AEKey item = AEItemKey.of(Items.STONE);
+            AEKey fluid = AEFluidKey.of(Fluids.WATER);
+            IPatternDetails pattern = PatternTestSupport.processing(PatternDetailsHelper.encodeProcessingPattern(
+                    List.of(new GenericStack(item, 2), new GenericStack(fluid, 500)),
+                    List.of(new GenericStack(PRODUCT, 1))));
+            KeyCounter[] inputs = {new KeyCounter(), new KeyCounter()};
+            inputs[0].add(item, 2);
+            inputs[1].add(fluid, 500);
+            Assertions.assertEquals(fluidInterface,
+                    logic.tryAcceptTask(pattern, inputs, IActionSource.empty(), UUID.randomUUID()));
+            Mockito.verify(items, Mockito.never()).insertItem(
+                    Mockito.anyInt(), Mockito.any(ItemStack.class), Mockito.anyBoolean());
+            Mockito.verify(fluids, Mockito.never()).fill(
+                    Mockito.any(FluidStack.class), Mockito.any(IFluidHandler.FluidAction.class));
+            if (fluidInterface) {
+                Assertions.assertFalse(logic.drainPendingInputs());
+                items.setStackInSlot(0, ItemStack.EMPTY);
+                fluids.setFluid(FluidStack.EMPTY);
+                Assertions.assertTrue(logic.drainPendingInputs());
+                Assertions.assertTrue(data.getPendingInputs().isEmpty());
+                Assertions.assertEquals(2, items.getStackInSlot(0).getCount());
+                Assertions.assertEquals(500, fluids.getFluidAmount());
+            } else {
+                Assertions.assertFalse(data.isTaskActive());
+                Assertions.assertTrue(data.getPendingInputs().isEmpty());
+            }
+        }
+    }
+
+    @Test
+    void disabledOutputPrecheckBuffersFullTargetAndResumesOnlyUnsentMaterials() {
+        Fixture fixture = new Fixture(false, false);
+        Pp2mpOutputData data = Assertions.assertInstanceOf(Pp2mpOutputData.class, fixture.data);
+        Pp2mpOutputLogic logic = Assertions.assertInstanceOf(Pp2mpOutputLogic.class, fixture.logic);
+        ServerLevel level = fixture.prepareOutput();
+        MEStorage machine = Mockito.mock(MEStorage.class);
+        Mockito.when(level.getCapability(Mockito.eq(AECapabilities.ME_STORAGE),
+                Mockito.any(BlockPos.class), Mockito.any(Direction.class))).thenReturn(machine);
+        AEKey material = AEItemKey.of(Items.STONE);
+        IPatternDetails pattern = PatternTestSupport.processing(PatternDetailsHelper.encodeProcessingPattern(
+                List.of(new GenericStack(material, 8)), List.of(new GenericStack(PRODUCT, 1))));
+        KeyCounter[] inputs = {new KeyCounter()};
+        inputs[0].add(material, 8);
+        Assertions.assertFalse(logic.tryAcceptTask(pattern, inputs, IActionSource.empty(), UUID.randomUUID()));
+        data.apply(InputConfig.builder(InputConfig.DEFAULT).blocking(false).inputPrecheck(false).build());
+        Mockito.clearInvocations(machine);
+        Assertions.assertTrue(logic.tryAcceptTask(pattern, inputs, IActionSource.empty(), UUID.randomUUID()));
+        Mockito.verify(machine, Mockito.never()).insert(Mockito.any(), Mockito.anyLong(),
+                Mockito.eq(Actionable.SIMULATE), Mockito.any());
+        Assertions.assertFalse(logic.drainPendingInputs());
+        Assertions.assertFalse(logic.canAcceptTask());
+        Assertions.assertEquals(8L, data.getPendingInputs().get(null).get(material));
+        data.apply(InputConfig.builder(InputConfig.DEFAULT).blocking(false).inputPrecheck(true).build());
+        Mockito.when(machine.insert(Mockito.eq(material), Mockito.anyLong(),
+                Mockito.eq(Actionable.MODULATE), Mockito.any())).thenAnswer(
+                call -> Math.min(3L, call.getArgument(1, Long.class)));
+        Assertions.assertTrue(logic.drainPendingInputs());
+        Assertions.assertEquals(5L, data.getPendingInputs().get(null).get(material));
+        CompoundTag saved = new CompoundTag();
+        HolderLookup.Provider registries = RegistryAccess.fromRegistryOfRegistries(BuiltInRegistries.REGISTRY);
+        data.writeToNBT(saved, registries);
+        data.readFromNBT(saved, registries);
+        Assertions.assertEquals(5L, data.getPendingInputs().get(null).get(material));
+        logic.drainPendingInputs();
+        logic.drainPendingInputs();
+        Assertions.assertTrue(data.getPendingInputs().isEmpty());
+        Assertions.assertTrue(logic.canAcceptTask());
+    }
+
+    @Test
+    void disablingPrecheckDoesNotOverrideCraftingMachineRejection() {
+        Fixture fixture = new Fixture(false);
+        Pp2mpOutputData data = Assertions.assertInstanceOf(Pp2mpOutputData.class, fixture.data);
+        data.apply(InputConfig.builder(InputConfig.DEFAULT).inputPrecheck(false).build());
+        ServerLevel level = fixture.prepareOutput();
+        ICraftingMachine machine = Mockito.mock(ICraftingMachine.class);
+        Mockito.when(level.getCapability(Mockito.eq(AECapabilities.CRAFTING_MACHINE),
+                Mockito.any(BlockPos.class), Mockito.any(Direction.class))).thenReturn(machine);
+        Mockito.when(machine.acceptsPlans()).thenReturn(true);
+        AEKey material = AEItemKey.of(Items.STONE);
+        IPatternDetails pattern = PatternTestSupport.processing(PatternDetailsHelper.encodeProcessingPattern(
+                List.of(new GenericStack(material, 1)), List.of(new GenericStack(PRODUCT, 1))));
+        KeyCounter[] inputs = {new KeyCounter()};
+        inputs[0].add(material, 1);
+        Assertions.assertFalse(fixture.logic.tryAcceptTask(pattern, inputs, IActionSource.empty(), UUID.randomUUID()));
+        Assertions.assertTrue(data.getPendingInputs().isEmpty());
+        Assertions.assertFalse(data.isTaskActive());
+    }
 
     /* 原样板仅声明票据和显式副产物，机器适配使用独立标记生成内部真实配方。 */
     @Test
@@ -172,6 +297,98 @@ class TaskLifecycleTest {
         Assertions.assertEquals(64, fixture.insert(PRODUCT, 64));
         Assertions.assertFalse(data.isTaskActive());
         Assertions.assertTrue(logic.canAcceptTask());
+    }
+
+    @Test
+    void batchTemplateDoesNotSharePendingAmountsOrCacheRejectedCapacity() {
+        Pp2mpTaskPlan.InputTemplate template = new Pp2mpTaskPlan.InputTemplate(TaskLifecycleTest.recipe(5, 1));
+        Fixture first = new Fixture(false);
+        Fixture second = new Fixture(false);
+        ItemStackHandler limited = new ItemStackHandler(1);
+        ItemStackHandler empty = new ItemStackHandler(1);
+        limited.setStackInSlot(0, new ItemStack(Items.DIRT, 64));
+        Mockito.when(first.prepareOutput().getCapability(Mockito.eq(Capabilities.ItemHandler.BLOCK),
+                Mockito.any(BlockPos.class), Mockito.any(Direction.class))).thenReturn(limited);
+        Mockito.when(second.prepareOutput().getCapability(Mockito.eq(Capabilities.ItemHandler.BLOCK),
+                Mockito.any(BlockPos.class), Mockito.any(Direction.class))).thenReturn(empty);
+        UUID task = UUID.randomUUID();
+        Assertions.assertFalse(first.logic.tryAcceptBatch(template, IActionSource.empty(), task));
+        Assertions.assertTrue(second.logic.tryAcceptBatch(template, IActionSource.empty(), UUID.randomUUID()));
+        limited.setStackInSlot(0, new ItemStack(Items.STONE, 61));
+        Pp2mpOutputData firstData = Assertions.assertInstanceOf(Pp2mpOutputData.class, first.data);
+        firstData.apply(InputConfig.builder(InputConfig.DEFAULT).inputPrecheck(false).build());
+        Assertions.assertTrue(first.logic.tryAcceptBatch(template, IActionSource.empty(), task));
+        Assertions.assertInstanceOf(Pp2mpOutputLogic.class, first.logic).drainPendingInputs();
+        Assertions.assertEquals(2L, firstData.getPendingInputs().get(null).get(AEItemKey.of(Items.STONE)));
+        second.processMachine(empty, 5, 1);
+        Assertions.assertEquals(5L, template.externalInputs().get(null).get(AEItemKey.of(Items.STONE)));
+        limited.setStackInSlot(0, ItemStack.EMPTY);
+        first.processMachine(limited, 2, 1);
+    }
+
+    @Test
+    void compiledDirectionalPlanRechecksSharedHandlerCapacityOnEveryAttempt() {
+        AEKey material = AEItemKey.of(Items.STONE);
+        ItemStack encoded = Pp2mpPatternItem.encodePattern(PatternDetailsHelper.encodeProcessingPattern(
+                List.of(new GenericStack(material, 2), new GenericStack(material, 4)),
+                List.of(new GenericStack(PRODUCT, 1))),
+                MaterialOutputAttr.EMPTY.withDirection(0, Direction.EAST).withDirection(1, Direction.UP));
+        IPatternDetails pattern = new Pp2mpPatternDetails(AEItemKey.of(encoded), null);
+        Pp2mpTaskPlan.InputTemplate template = new Pp2mpTaskPlan.InputTemplate(pattern);
+        for (boolean compiled : new boolean[]{false, true}) {
+            Fixture fixture = new Fixture(false);
+            ItemStackHandler shared = new ItemStackHandler(1);
+            shared.setStackInSlot(0, new ItemStack(Items.STONE, 59));
+            Mockito.when(fixture.prepareOutput().getCapability(Mockito.eq(Capabilities.ItemHandler.BLOCK),
+                    Mockito.any(BlockPos.class), Mockito.any(Direction.class))).thenReturn(shared);
+            UUID task = UUID.randomUUID();
+            Assertions.assertFalse(compiled
+                    ? fixture.logic.tryAcceptBatch(template, IActionSource.empty(), task)
+                    : fixture.logic.tryAcceptTask(pattern, template.offer(), IActionSource.empty(), task));
+            Assertions.assertEquals(59, shared.getStackInSlot(0).getCount());
+            shared.setStackInSlot(0, ItemStack.EMPTY);
+            Assertions.assertTrue(compiled
+                    ? fixture.logic.tryAcceptBatch(template, IActionSource.empty(), task)
+                    : fixture.logic.tryAcceptTask(pattern, template.offer(), IActionSource.empty(), task));
+            fixture.processMachine(shared, 6, 1);
+        }
+        Assertions.assertEquals(Map.of(material, 2L), template.externalInputs().get(Direction.EAST));
+        Assertions.assertEquals(Map.of(material, 4L), template.externalInputs().get(Direction.UP));
+    }
+
+    @Test
+    void rejectedCraftingMachineCannotMutateTheNextBatchOrInputOwnership() {
+        Fixture fixture = new Fixture(false);
+        Pp2mpInputData input = new Pp2mpInputData(() -> { }, () -> { });
+        Pp2mpInputLogic logic = fixture.input(input, new ItemStackHandler(1));
+        ServerLevel level = Assertions.assertInstanceOf(ServerLevel.class, fixture.part.getLevel());
+        ICraftingMachine machine = Mockito.mock(ICraftingMachine.class);
+        Mockito.when(level.getCapability(Mockito.eq(AECapabilities.CRAFTING_MACHINE),
+                Mockito.any(BlockPos.class), Mockito.any(Direction.class))).thenReturn(machine);
+        Mockito.when(machine.acceptsPlans()).thenReturn(true);
+        List<KeyCounter[]> offers = new ArrayList<>();
+        Mockito.when(machine.pushPattern(Mockito.any(IPatternDetails.class),
+                Mockito.any(KeyCounter[].class), Mockito.eq(Direction.SOUTH))).thenAnswer(call -> {
+            KeyCounter[] offered = call.getArgument(1, KeyCounter[].class);
+            Assertions.assertEquals(Map.of(AEItemKey.of(Items.STONE), 5L), Pp2mpTaskPlan.amounts(offered));
+            offers.add(offered);
+            offered[0].clear();
+            return offers.size() > 1;
+        });
+        Assertions.assertTrue(logic.pushPattern(TaskLifecycleTest.recipe(5, 1), TaskLifecycleTest.materials(10)));
+        Assertions.assertFalse(logic.dispatchBatchTask());
+        Assertions.assertEquals(10, input.getBatchInputs()[0].get(AEItemKey.of(Items.STONE)));
+        for (int tick = 1; tick <= 2; tick++) {
+            Mockito.when(level.getGameTime()).thenReturn((long) tick);
+            logic.wakeBatchDispatcher();
+            Assertions.assertTrue(logic.dispatchBatchTask());
+            Assertions.assertEquals(1, fixture.insert(PRODUCT, 1));
+        }
+        Assertions.assertFalse(input.hasBatchTask());
+        Assertions.assertTrue(logic.storedInputs().isEmpty());
+        Assertions.assertEquals(3, offers.size());
+        Assertions.assertNotSame(offers.get(0), offers.get(1));
+        Assertions.assertNotSame(offers.get(1)[0], offers.get(2)[0]);
     }
 
     @Test
@@ -335,6 +552,163 @@ class TaskLifecycleTest {
         Mockito.verify(grid, Mockito.never()).getMachines(FakeCraftingConverterBlockEntity.class);
     }
 
+    /* 覆盖实际接单入口，两条链路都将外部一百二十五份合并任务逐份交付。 */
+    @Test
+    void fullModeDispatchesMergedRecipesThroughBothChainsWithoutExceedingMachineCapacity() {
+        for (boolean manager : new boolean[]{false, true}) {
+            for (boolean wrapped : new boolean[]{false, true}) {
+                Fixture fixture = new Fixture(manager);
+                Pp2mpInputData input = new Pp2mpInputData(() -> { }, () -> { });
+                ItemStackHandler machine = new ItemStackHandler(1);
+                Pp2mpInputLogic logic = fixture.input(input, machine);
+                IPatternDetails original = TaskLifecycleTest.recipe(1, 4);
+                KeyCounter[] received = TaskLifecycleTest.materials(125);
+                Assertions.assertTrue(logic.pushPattern(
+                        wrapped ? new ScaledPattern(original, 125) : original, received));
+                Assertions.assertTrue(machine.getStackInSlot(0).isEmpty());
+                Assertions.assertTrue(fixture.data.getTasks().isEmpty());
+                Assertions.assertFalse(logic.canAcceptPlans());
+                Assertions.assertEquals(125, input.getBatchRemainingUnits());
+                Assertions.assertEquals(original.getDefinition(), input.getBatchPattern());
+
+                machine.setStackInSlot(0, new ItemStack(Items.DIRT, 64));
+                Assertions.assertFalse(logic.dispatchBatchTask());
+                Assertions.assertEquals(125, input.getBatchRemainingUnits());
+                Assertions.assertFalse(fixture.data.isTaskActive());
+                machine.setStackInSlot(0, ItemStack.EMPTY);
+                logic.wakeBatchDispatcher();
+                for (int copy = 0; copy < 125; copy++) {
+                    Mockito.when(fixture.part.getLevel().getGameTime()).thenReturn((long) copy + 1);
+                    Assertions.assertTrue(logic.dispatchBatchTask());
+                    Assertions.assertFalse(logic.dispatchBatchTask());
+                    Assertions.assertEquals(Map.of(PRODUCT, 4L), TaskTestSupport.remaining(fixture.data));
+                    fixture.processMachine(machine, 1, 4);
+                    Assertions.assertEquals(124 - copy, input.getBatchRemainingUnits());
+                }
+                Assertions.assertFalse(input.hasBatchTask());
+                Assertions.assertTrue(logic.storedInputs().isEmpty());
+                Assertions.assertEquals(500L, fixture.stored.get(PRODUCT));
+                Assertions.assertEquals(125L, received[0].get(AEItemKey.of(Items.STONE)));
+            }
+        }
+    }
+
+    @Test
+    void originalOversizedFullRecipeIsRejectedInsteadOfBeingSplit() {
+        for (boolean manager : new boolean[]{false, true}) {
+            Fixture fixture = new Fixture(manager);
+            Pp2mpInputData input = new Pp2mpInputData(() -> { }, () -> { });
+            ItemStackHandler machine = new ItemStackHandler(1);
+            Pp2mpInputLogic logic = fixture.input(input, machine);
+            KeyCounter[] received = TaskLifecycleTest.materials(125);
+            Assertions.assertFalse(logic.pushPattern(TaskLifecycleTest.recipe(125, 500), received));
+            Assertions.assertFalse(input.hasBatchTask());
+            Assertions.assertFalse(fixture.data.isTaskActive());
+            Assertions.assertTrue(machine.getStackInSlot(0).isEmpty());
+            Assertions.assertEquals(125L, received[0].get(AEItemKey.of(Items.STONE)));
+        }
+    }
+
+    /* 存档保存的是派发模板；中途切换模式不能重新解释已经接管的材料。 */
+    @Test
+    void mergedConfiguredBatchesKeepTheirAcceptedMeaningAfterReloadAndModeChange() {
+        HolderLookup.Provider registries = RegistryAccess.fromRegistryOfRegistries(BuiltInRegistries.REGISTRY);
+        for (boolean manager : new boolean[]{false, true}) {
+            for (TaskSplitMode mode : TaskSplitMode.values()) {
+                Fixture fixture = new Fixture(manager);
+                Pp2mpInputData input = new Pp2mpInputData(() -> { }, () -> { });
+                input.update(InputConfig.builder(InputConfig.DEFAULT).taskSplitMode(mode).build());
+                ItemStackHandler machine = new ItemStackHandler(1);
+                Pp2mpInputLogic logic = fixture.input(input, machine);
+                ItemStack encoded = Pp2mpPatternItem.encodePattern(
+                        TaskLifecycleTest.recipe(20, 10).getDefinition().toStack(), MaterialOutputAttr.EMPTY);
+                encoded.set(ComponentRegistry.PATTERN_BATCH_COUNT, 10L);
+                IPatternDetails original = new Pp2mpPatternDetails(AEItemKey.of(encoded), null);
+                Assertions.assertTrue(logic.pushPattern(
+                        new ScaledPattern(original, 50), TaskLifecycleTest.materials(1000)));
+                int units = mode == TaskSplitMode.FULL ? 50 : 500;
+                int material = mode == TaskSplitMode.FULL ? 20 : 2;
+                int product = mode == TaskSplitMode.FULL ? 10 : 1;
+                Assertions.assertEquals(units, input.getBatchTotalUnits());
+                Assertions.assertTrue(logic.dispatchBatchTask());
+                fixture.processMachine(machine, material, product);
+                AEItemKey template = input.getBatchPattern();
+                UUID rootId = input.getBatchRootId();
+                CompoundTag saved = new CompoundTag();
+                input.writeToNBT(saved, registries);
+                Pp2mpInputData restored = new Pp2mpInputData(() -> { }, () -> { });
+                restored.readFromNBT(saved, registries);
+                restored.update(InputConfig.builder(restored.getConfig())
+                        .taskSplitMode(mode == TaskSplitMode.FULL ? TaskSplitMode.BATCH : TaskSplitMode.FULL)
+                        .build());
+                Pp2mpInputLogic resumed = fixture.input(restored, machine);
+                Assertions.assertEquals(template, restored.getBatchPattern());
+                Assertions.assertEquals(rootId, restored.getBatchRootId());
+                Assertions.assertEquals(units - 1, restored.getBatchRemainingUnits());
+                Assertions.assertEquals(Map.of(AEItemKey.of(Items.STONE), 1000L - material),
+                        resumed.storedInputs());
+                for (int copy = 1; copy < units; copy++) {
+                    Mockito.when(fixture.part.getLevel().getGameTime()).thenReturn((long) copy);
+                    Assertions.assertTrue(resumed.dispatchBatchTask());
+                    fixture.processMachine(machine, material, product);
+                }
+                Assertions.assertFalse(restored.hasBatchTask());
+                Assertions.assertTrue(resumed.storedInputs().isEmpty());
+                Assertions.assertEquals(500L, fixture.stored.get(PRODUCT));
+            }
+        }
+    }
+
+    @Test
+    void singleAndUnknownFullPatternsRetainDirectDispatch() {
+        IPatternDetails original = TaskLifecycleTest.recipe(1, 4);
+        IPatternDetails custom = new ScaledPattern(original, 1) {
+            @Override
+            public AEItemKey getDefinition() {
+                return AEItemKey.of(Items.PAPER);
+            }
+        };
+        for (IPatternDetails pattern : List.of(original, new ScaledPattern(original, 1), custom)) {
+            Fixture fixture = new Fixture(false);
+            Pp2mpInputData input = new Pp2mpInputData(() -> { }, () -> { });
+            ItemStackHandler machine = new ItemStackHandler(1);
+            Assertions.assertTrue(fixture.input(input, machine).pushPattern(pattern, TaskLifecycleTest.materials(1)));
+            Assertions.assertFalse(input.hasBatchTask());
+            Assertions.assertTrue(fixture.data.isTaskActive());
+            fixture.processMachine(machine, 1, 4);
+        }
+    }
+
+    @Test
+    void malformedMergedTasksAreRejectedBeforeTakingOwnership() {
+        Fixture fixture = new Fixture(false);
+        Pp2mpInputData input = new Pp2mpInputData(() -> { }, () -> { });
+        ItemStackHandler machine = new ItemStackHandler(1);
+        Pp2mpInputLogic logic = fixture.input(input, machine);
+        IPatternDetails original = TaskLifecycleTest.recipe(2, 4);
+        for (IPatternDetails pattern : List.of(
+                new ScaledPattern(original, 2), new ScaledPattern(original, Long.MAX_VALUE))) {
+            KeyCounter[] received = TaskLifecycleTest.materials(3);
+            Assertions.assertFalse(logic.pushPattern(pattern, received));
+            Assertions.assertFalse(input.hasBatchTask());
+            Assertions.assertFalse(fixture.data.isTaskActive());
+            Assertions.assertTrue(machine.getStackInSlot(0).isEmpty());
+            Assertions.assertEquals(3L, received[0].get(AEItemKey.of(Items.STONE)));
+        }
+    }
+
+    private static IPatternDetails recipe(long input, long output) {
+        return PatternTestSupport.processing(PatternDetailsHelper.encodeProcessingPattern(
+                List.of(new GenericStack(AEItemKey.of(Items.STONE), input)),
+                List.of(new GenericStack(PRODUCT, output))));
+    }
+
+    private static KeyCounter[] materials(long amount) {
+        KeyCounter[] inputs = {new KeyCounter()};
+        inputs[0].add(AEItemKey.of(Items.STONE), amount);
+        return inputs;
+    }
+
     @Test
     void strictReturnsRemainAllowedAfterOneProductReachesItsTarget() {
         for (boolean manager : new boolean[]{false, true}) {
@@ -466,6 +840,7 @@ class TaskLifecycleTest {
 
     private static final class Fixture {
         private final IGrid grid = Mockito.mock(IGrid.class);
+        private final AEBasePart part;
         private final Pp2mpTaskData data;
         private final Pp2mpTaskLogic logic;
         private final ReceiveInventory receiver;
@@ -493,6 +868,7 @@ class TaskLifecycleTest {
                 Mockito.when(part.validFrequency()).thenReturn(true);
                 Mockito.when(part.getLevel()).thenReturn(Mockito.mock(ServerLevel.class));
                 this.data = data;
+                this.part = part;
                 this.logic = new Pp2mpUnitManagerLogic(node, part);
                 this.receiver = this.receiver();
                 Mockito.when(part.getReceiveInventory()).thenReturn(this.receiver);
@@ -507,6 +883,7 @@ class TaskLifecycleTest {
                 Mockito.when(part.getSide()).thenReturn(Direction.NORTH);
                 Mockito.when(part.getLevel()).thenReturn(Mockito.mock(ServerLevel.class));
                 this.data = data;
+                this.part = part;
                 this.logic = new Pp2mpOutputLogic(part, data);
                 Mockito.doAnswer(call -> {
                     this.wakes.incrementAndGet();
@@ -551,6 +928,58 @@ class TaskLifecycleTest {
             part.setPartHostInfo(Direction.NORTH, host, blockEntity);
             Mockito.when(level.isLoaded(Mockito.any(BlockPos.class))).thenReturn(true);
             return level;
+        }
+
+        private Pp2mpInputLogic input(Pp2mpInputData data, ItemStackHandler machine) {
+            ServerLevel level = Assertions.assertInstanceOf(ServerLevel.class, this.part.getLevel());
+            Mockito.when(level.dimension()).thenReturn(Level.OVERWORLD);
+            Mockito.when(level.isLoaded(Mockito.any(BlockPos.class))).thenReturn(true);
+            Mockito.when(level.getCapability(Mockito.eq(Capabilities.ItemHandler.BLOCK),
+                    Mockito.any(BlockPos.class), Mockito.any(Direction.class))).thenReturn(machine);
+            if (this.part instanceof Pp2mpUnitManagerPart manager) {
+                ChestBlockEntity entity = new ChestBlockEntity(BlockPos.ZERO, Blocks.CHEST.defaultBlockState());
+                entity.setLevel(level);
+                IPartHost host = manager.getHost();
+                Mockito.doCallRealMethod().when(manager).setPartHostInfo(Direction.NORTH, host, entity);
+                manager.setPartHostInfo(Direction.NORTH, host, entity);
+                Mockito.when(manager.getLogic()).thenReturn((Pp2mpUnitManagerLogic) this.logic);
+                Mockito.when(manager.getFrequency()).thenReturn((short) 1);
+                Mockito.when(manager.getUnitId()).thenReturn((short) 2);
+                Pp2mpUnitTransferPortPart port =
+                        new Pp2mpUnitTransferPortPart(ItemRegistry.PP2MP_UNIT_PORT_TRANSFER.get());
+                port.setPartHostInfo(Direction.NORTH, manager.getHost(), entity);
+                port.applyPlacerAttr((short) 1, (short) 2);
+                port.getData().apply(manager.getData().getConfig());
+                Mockito.when(this.grid.getService(Pp2mpGridService.class).getOutputPorts(
+                        Mockito.anyShort(), Mockito.anyShort(), Mockito.eq(UnitPortType.TRANSFER)))
+                        .thenReturn(List.of(port));
+            } else {
+                this.prepareOutput();
+            }
+            Pp2mpInputPart input = Mockito.mock(Pp2mpInputPart.class);
+            IManagedGridNode node = Mockito.mock(IManagedGridNode.class);
+            Mockito.when(input.getData()).thenReturn(data);
+            Mockito.when(input.getHost()).thenReturn(Mockito.mock(IPartHost.class));
+            Mockito.when(input.getLevel()).thenReturn(level);
+            Mockito.when(input.getFrequency()).thenReturn((short) 1);
+            Mockito.when(node.isActive()).thenReturn(true);
+            Mockito.when(node.getGrid()).thenReturn(this.grid);
+            Mockito.when(this.grid.getService(Pp2mpGridService.class).getEndpoints((short) 1))
+                    .thenReturn(List.of(this.logic));
+            return new Pp2mpInputLogic(input, node);
+        }
+
+        private void processMachine(ItemStackHandler machine, int materials, int products) {
+            if (this.logic instanceof Pp2mpUnitManagerLogic manager) {
+                manager.tick(1);
+            } else {
+                Assertions.assertInstanceOf(Pp2mpOutputLogic.class, this.logic).drainPendingInputs();
+            }
+            Assertions.assertEquals(materials, machine.getStackInSlot(0).getCount());
+            Assertions.assertTrue(machine.getStackInSlot(0).is(Items.STONE));
+            machine.setStackInSlot(0, ItemStack.EMPTY);
+            Assertions.assertEquals(products, this.insert(PRODUCT, products));
+            Assertions.assertFalse(this.data.isTaskActive());
         }
 
         private long insert(AEKey key, long amount) {

@@ -3,6 +3,7 @@ package org.ae2bc.part.task;
 import appeng.api.crafting.IPatternDetails;
 import appeng.api.networking.security.IActionSource;
 import appeng.api.stacks.KeyCounter;
+import org.ae2bc.pattern.Pp2mpTaskPlan;
 import org.jetbrains.annotations.Nullable;
 
 import java.util.UUID;
@@ -30,6 +31,11 @@ public interface Pp2mpTaskEndpoint {
             IPatternDetails pattern, KeyCounter[] inputs,
             IActionSource source, UUID taskId
     );
+
+    /* 内部端点可读取只读模板，其他接收方仍取得独立的可变计数器。 */
+    default boolean tryAcceptBatch(Pp2mpTaskPlan.InputTemplate template, IActionSource source, UUID taskId) {
+        return this.tryAcceptTask(template.pattern(), template.offer(), source, taskId);
+    }
 
     void resetTaskState();
 }

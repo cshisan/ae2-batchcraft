@@ -5,7 +5,7 @@
   ],
   "generatedBackground": {
     "width": 172,
-    "height": 134
+    "height": 176
   },
   "text": {
     "page_title": {
@@ -56,6 +56,18 @@
       "top": 110,
       "width": 36,
       "height": 12
+    },
+    "input_precheck_enabled": {
+      "left": 12,
+      "top": 144,
+      "width": 71,
+      "height": 18
+    },
+    "input_precheck_disabled": {
+      "left": 89,
+      "top": 144,
+      "width": 71,
+      "height": 18
     },
     "rightToolbar": {
       "right": 2,

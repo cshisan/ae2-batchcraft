@@ -7,6 +7,7 @@ import appeng.api.networking.security.IActionSource;
 import appeng.api.stacks.AEItemKey;
 import appeng.api.stacks.AEKey;
 import appeng.api.stacks.KeyCounter;
+import appeng.core.settings.TickRates;
 import appeng.me.helpers.MachineSource;
 import net.minecraft.world.level.Level;
 import org.ae2bc.Ae2bcMod;
@@ -42,6 +43,13 @@ public class Pp2mpInputLogic {
     private boolean dispatching;
     private long lastDispatchTick = Long.MIN_VALUE;
     private int batchScanCursor;
+    private int batchScanRemaining;
+    private boolean batchScanProgress;
+    private @Nullable List<Pp2mpTaskEndpoint> batchScanEndpoints;
+    private @Nullable TaskAllocationMode batchScanMode;
+    private @Nullable UUID batchScanRoot;
+    private int batchRetryDelay;
+    private long batchRetryTick = Long.MIN_VALUE;
     private @Nullable AEItemKey compiledDefinition;
     private @Nullable Level compiledLevel;
     private @Nullable IPatternDetails compiledPattern;
@@ -98,32 +106,37 @@ public class Pp2mpInputLogic {
             return false;
         }
 
-        if (TaskSplitMode.BATCH.equals(this.part.getData().getConfig().taskSplitMode())) {
-            Level level = this.part.getLevel();
-            if (level == null) {
-                return false;
-            }
-            Pp2mpTaskPlan plan;
-            try {
-                plan = Pp2mpTaskPlan.resolve(pattern, inputs, level);
-            } catch (RuntimeException exception) {
-                if (Ae2bcMod.LOGGER.isDebugEnabled()) {
-                    Ae2bcMod.LOGGER.debug("[P2MP Batch] unsupported batch: {}", exception.getMessage());
+        TaskSplitMode splitMode = this.part.getData().getConfig().taskSplitMode();
+        Pp2mpTaskPlan plan = null;
+        try {
+            if (splitMode == TaskSplitMode.BATCH || Pp2mpTaskPlan.requiresPlanning(pattern, inputs)) {
+                Level level = this.part.getLevel();
+                if (level == null) {
+                    return false;
                 }
-                return false;
+                plan = Pp2mpTaskPlan.resolve(pattern, inputs, level, splitMode);
             }
+        } catch (RuntimeException exception) {
+            if (Ae2bcMod.LOGGER.isDebugEnabled()) {
+                Ae2bcMod.LOGGER.debug("[P2MP Batch] unsupported batch: {}", exception.getMessage());
+            }
+            return false;
+        }
+        if (plan != null && (splitMode == TaskSplitMode.BATCH || plan.totalUnits() > 1)) {
             if (!this.hasAvailableEndpoint()) {
                 return false;
             }
             this.part.getData().setBatchTask(plan.pattern(), plan.inputs(), plan.totalUnits(), UUID.randomUUID());
-            this.batchScanCursor = 0;
+            this.resetBatchScan();
             this.part.getHost().markForSave();
             // 接单不触碰机器，先完成上游所有权交接，再由 tick 派发。
             this.wakeBatchDispatcher();
             return true;
         }
 
-        if (!Pp2mpTaskBatch.hasValidPrimaryOutput(pattern)) {
+        IPatternDetails dispatchPattern = plan == null ? pattern : plan.details();
+        KeyCounter[] dispatchInputs = plan == null ? inputs : plan.inputs();
+        if (!Pp2mpTaskBatch.hasValidPrimaryOutput(dispatchPattern)) {
             return false;
         }
         List<Pp2mpTaskEndpoint> endpoints = this.getAllEndpoints();
@@ -143,7 +156,7 @@ public class Pp2mpInputLogic {
                 index -> {
                     Pp2mpTaskEndpoint endpoint = endpoints.get(index);
                     boolean accepted = this.tryAcceptTaskWithTickets(
-                            endpoint, pattern, inputs, taskId
+                            endpoint, dispatchPattern, dispatchInputs, taskId
                     );
                     if (Ae2bcMod.LOGGER.isDebugEnabled()) {
                         Ae2bcMod.LOGGER.debug(
@@ -175,6 +188,7 @@ public class Pp2mpInputLogic {
     }
 
     public void resetTaskState() {
+        this.resetBatchScan();
         Pp2mpInputData data = this.part.getData();
         if (data.hasBatchTask()) {
             data.setBatchCancelRequested(true);
@@ -210,7 +224,11 @@ public class Pp2mpInputLogic {
     /* 每 tick 有界派发，禁止回传产物引发的重入重复领取同一批。 */
     public boolean dispatchBatchTask() {
         Level level = this.part.getLevel();
-        if (this.dispatching || level == null) {
+        if (this.dispatching) {
+            return false;
+        }
+        if (level == null) {
+            this.resetBatchScan();
             return false;
         }
         long tick = level.getGameTime();
@@ -220,8 +238,9 @@ public class Pp2mpInputLogic {
         this.lastDispatchTick = tick;
         this.dispatching = true;
         try {
-            return this.dispatchAvailableBatches();
+            return this.dispatchAvailableBatches(tick);
         } catch (IllegalArgumentException | ArithmeticException exception) {
+            this.resetBatchScan();
             // 存档或解析异常时保留已持有材料，不能通过清空任务“恢复”。
             if (Ae2bcMod.LOGGER.isDebugEnabled()) {
                 Ae2bcMod.LOGGER.debug("[P2MP Batch] dispatch paused: {}", exception.getMessage());
@@ -233,19 +252,34 @@ public class Pp2mpInputLogic {
     }
 
     /* 每个空闲端点只领取一批，不再按端点数量分摊全部剩余材料。 */
-    private boolean dispatchAvailableBatches() {
+    private boolean dispatchAvailableBatches(long tick) {
         Pp2mpInputData data = this.part.getData();
         if (!data.hasBatchTask() || !this.mainNode.isActive() || this.part.noFrequency()) {
+            this.resetBatchScan();
             return false;
         }
         IGrid grid = this.mainNode.getGrid();
         Level level = this.part.getLevel();
         if (grid == null || level == null) {
+            this.resetBatchScan();
             return false;
         }
         List<Pp2mpTaskEndpoint> allEndpoints = this.getAllEndpoints();
         AEItemKey batchPattern = data.getBatchPattern();
         if (!data.hasBatchTask() || batchPattern == null) {
+            this.resetBatchScan();
+            return false;
+        }
+        TaskAllocationMode allocationMode = data.getConfig().taskAllocationMode();
+        if (this.batchScanEndpoints != allEndpoints || this.batchScanMode != allocationMode
+                || this.batchScanRoot != data.getBatchRootId()) {
+            this.resetBatchScan();
+            this.batchScanEndpoints = allEndpoints;
+            this.batchScanMode = allocationMode;
+            this.batchScanRoot = data.getBatchRootId();
+        }
+        if (tick < this.batchRetryTick && !data.isBatchCancelRequested()
+                && data.getBatchInFlightEndpointId() == null) {
             return false;
         }
         IPatternDetails pattern = this.compiledPattern(batchPattern, level);
@@ -254,10 +288,12 @@ public class Pp2mpInputLogic {
             throw new IllegalStateException("Missing compiled batch inputs");
         }
         boolean changed = false;
+        int attemptsUsed = 0;
         if (data.getBatchInFlightEndpointId() != null) {
             Pp2mpTaskEndpoint target = Pp2mpInputLogic.findEndpoint(
                     allEndpoints, data.getBatchInFlightEndpointId());
             if (target == null) {
+                this.resetBatchScan();
                 return false;
             }
             UUID taskId = this.batchTaskId(data.getBatchInFlightCursor());
@@ -271,8 +307,9 @@ public class Pp2mpInputLogic {
             } else if (data.isBatchCancelRequested()) {
                 data.clearBatchInFlight();
             } else {
-                KeyCounter[] offered = template.offer(data.getBatchInputs());
-                if (this.tryDispatchBatch(pattern, target, taskId, offered)) {
+                attemptsUsed++;
+                template.validate(data.getBatchInputs());
+                if (this.tryDispatchBatch(pattern, target, taskId, template)) {
                     this.commitBatchDispatch(template, target, taskId, allEndpoints.indexOf(target), allEndpoints.size());
                     changed = true;
                 } else {
@@ -283,21 +320,30 @@ public class Pp2mpInputLogic {
         }
         if (data.isBatchCancelRequested()) {
             data.recoverBatchInputs();
+            this.resetBatchScan();
             this.part.getHost().markForSave();
             return true;
         }
         if (!data.hasBatchTask() || allEndpoints.isEmpty()) {
+            this.resetBatchScan();
             return changed;
         }
-        int start = switch (data.getConfig().taskAllocationMode()) {
-            case ROUND_ROBIN -> Math.floorMod(data.getRoundRobinCursor(), allEndpoints.size());
-            case RANDOM -> ThreadLocalRandom.current().nextInt(allEndpoints.size());
-            case PRIORITY -> Math.floorMod(this.batchScanCursor, allEndpoints.size());
-        };
-        int attempts = Math.min(allEndpoints.size(), Pp2mpInputLogic.MAX_BATCH_ATTEMPTS_PER_TICK);
+        if (this.batchScanRemaining == 0) {
+            this.batchScanCursor = switch (allocationMode) {
+                case ROUND_ROBIN -> Math.floorMod(data.getRoundRobinCursor(), allEndpoints.size());
+                case RANDOM -> ThreadLocalRandom.current().nextInt(allEndpoints.size());
+                case PRIORITY -> 0;
+            };
+            this.batchScanRemaining = allEndpoints.size();
+            this.batchScanProgress = false;
+        }
+        int attempts = Math.min(this.batchScanRemaining,
+                Pp2mpInputLogic.MAX_BATCH_ATTEMPTS_PER_TICK - attemptsUsed);
+        UUID taskId = null;
         for (int offset = 0; offset < attempts && data.hasBatchTask(); offset++) {
-            int index = (start + offset) % allEndpoints.size();
+            int index = this.batchScanCursor;
             this.batchScanCursor = (index + 1) % allEndpoints.size();
+            this.batchScanRemaining--;
             Pp2mpTaskEndpoint endpoint = allEndpoints.get(index);
             if (!endpoint.isOperational() || !endpoint.canAcceptTask()) {
                 continue;
@@ -308,22 +354,50 @@ public class Pp2mpInputLogic {
             }
             data.setBatchInFlight(endpointId, 1, data.getBatchCursor());
             this.part.getHost().markForSave();
-            UUID taskId = this.batchTaskId(data.getBatchCursor());
-            KeyCounter[] offered = template.offer(data.getBatchInputs());
-            if (!this.tryDispatchBatch(pattern, endpoint, taskId, offered)) {
+            if (taskId == null) {
+                taskId = this.batchTaskId(data.getBatchCursor());
+            }
+            template.validate(data.getBatchInputs());
+            if (!this.tryDispatchBatch(pattern, endpoint, taskId, template)) {
                 data.clearBatchInFlight();
                 this.part.getHost().markForSave();
                 continue;
             }
             this.commitBatchDispatch(template, endpoint, taskId, index, allEndpoints.size());
+            taskId = null;
             changed = true;
         }
-        if (attempts == allEndpoints.size()) {
-            this.batchScanCursor = 0;
-        } else if (data.getConfig().taskAllocationMode() == TaskAllocationMode.ROUND_ROBIN) {
-            data.setRoundRobinCursor(this.batchScanCursor);
+        this.batchScanProgress |= changed;
+        if (!data.hasBatchTask()) {
+            this.resetBatchScan();
+        } else if (this.batchScanRemaining == 0) {
+            if (this.batchScanProgress) {
+                this.batchRetryDelay = 0;
+                this.batchRetryTick = Long.MIN_VALUE;
+            } else {
+                // 续扫会将 AE 调度间隔重置为 1；整轮退避需独立保留，不能每轮从头加速。
+                this.batchRetryDelay = Math.min(Math.max(1, TickRates.Interface.getMax()),
+                        Math.max(this.batchRetryDelay, TickRates.Interface.getMin()) + 1);
+                this.batchRetryTick = tick + this.batchRetryDelay;
+            }
         }
         return changed;
+    }
+
+    boolean needsFastBatchTick() {
+        return this.batchScanRemaining > 0 || this.batchScanProgress;
+    }
+
+    /* 扫描进度只在运行期保留，任务、拓扑或分配模式变化后重新开始。 */
+    void resetBatchScan() {
+        this.batchScanCursor = 0;
+        this.batchScanRemaining = 0;
+        this.batchScanProgress = false;
+        this.batchScanEndpoints = null;
+        this.batchScanMode = null;
+        this.batchScanRoot = null;
+        this.batchRetryDelay = 0;
+        this.batchRetryTick = Long.MIN_VALUE;
     }
 
     /* 仅精确匹配新版端点身份；冲突或离网时等待，不猜测交付归属。 */
@@ -351,12 +425,14 @@ public class Pp2mpInputLogic {
     }
 
     private boolean tryDispatchBatch(
-            IPatternDetails pattern, Pp2mpTaskEndpoint endpoint, UUID taskId, KeyCounter[] inputs
+            IPatternDetails pattern, Pp2mpTaskEndpoint endpoint, UUID taskId, Pp2mpTaskPlan.InputTemplate template
     ) {
         if (endpoint.hasAcceptedTask(taskId)) {
             return true;
         }
-        boolean accepted = this.tryAcceptTaskWithTickets(endpoint, pattern, inputs, taskId);
+        boolean accepted = MaterialOutputModeResolver.hasFakeInputs(pattern)
+                ? this.tryAcceptTaskWithTickets(endpoint, pattern, template.offer(), taskId)
+                : endpoint.tryAcceptBatch(template, this.actionSource, taskId);
         if (accepted) {
             endpoint.holdBatchReceipt(taskId);
         }
@@ -442,6 +518,8 @@ public class Pp2mpInputLogic {
     }
 
     public void wakeBatchDispatcher() {
+        this.batchRetryDelay = 0;
+        this.batchRetryTick = Long.MIN_VALUE;
         this.tickWake.alert(this.mainNode);
     }
 

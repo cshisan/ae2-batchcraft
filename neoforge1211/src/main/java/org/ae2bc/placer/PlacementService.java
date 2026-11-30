@@ -1,7 +1,6 @@
 package org.ae2bc.placer;
 
 import appeng.api.parts.IPartHost;
-import appeng.api.parts.IPartItem;
 import appeng.api.parts.PartHelper;
 import appeng.me.helpers.PlayerSource;
 import net.minecraft.core.BlockPos;
@@ -29,7 +28,7 @@ public final class PlacementService {
         short unitId = ComponentPlacerData.unitId(placer);
 
         boolean validConfig = PlacementService.isValidConfig(level, selection, cable, part);
-        if (!validConfig || !(cable.getItem() instanceof IPartItem<?> cableItem)) {
+        if (!validConfig) {
             return Result.empty();
         }
 
@@ -37,7 +36,7 @@ public final class PlacementService {
         PlayerSource source = new PlayerSource(player);
         if (ComponentPlacerItem.hasCraftingCard(placer) && menuHost.getLinkStatus().connected()) {
             PlacementMaterials.Requirements required = PlacementMaterials.countEligible(
-                    level, player, positions, cableItem);
+                    level, player, positions, cable, part, settings.direction());
             PlacementMaterials.MissingMaterial missing = PlacementMaterials.findMissing(
                     menuHost, source, cable, required.cables());
             if (missing == null) {
@@ -50,7 +49,7 @@ public final class PlacementService {
 
         return PlacementService.executeBatch(
                 level, player, menuHost, source, positions, cable,
-                part, cableItem, settings, frequency, unitId
+                part, settings, frequency, unitId
         );
     }
 
@@ -68,7 +67,7 @@ public final class PlacementService {
     private static Result executeBatch(
             ServerLevel level, ServerPlayer player, ComponentPlacerMenuHost menuHost,
             PlayerSource source, List<BlockPos> positions, ItemStack cable, ItemStack part,
-            IPartItem<?> cableItem, ComponentPlacerPose settings, short frequency, short unitId
+            ComponentPlacerPose settings, short frequency, short unitId
     ) {
         int placed = 0;
         int occupied = 0;
@@ -82,11 +81,11 @@ public final class PlacementService {
             }
 
             IPartHost existingHost = PartHelper.getPartHost(level, pos);
-            boolean reuseCable = Placement.hasMarkedCable(existingHost, cableItem);
-            if (!reuseCable && !level.isEmptyBlock(pos)) {
+            if (!Placement.canPlaceAt(level, pos, existingHost, cable, part, settings.direction())) {
                 occupied++;
                 continue;
             }
+            boolean reuseCable = Placement.hasMarkedCable(existingHost, cable);
 
             PlacementMaterials.Reservation cableReservation = reuseCable ? null : PlacementMaterials.extract(menuHost, source, cable);
             PlacementMaterials.Reservation partReservation = PlacementMaterials.extract(menuHost, source, part);
@@ -100,7 +99,7 @@ public final class PlacementService {
             }
 
             boolean placedAtPosition = Placement.placeAt(
-                    level, player, pos, existingHost, cableItem, partReservation.stack(),
+                    level, player, pos, existingHost, cable, partReservation.stack(),
                     settings.direction(), frequency, unitId);
             if (placedAtPosition) {
                 placed++;

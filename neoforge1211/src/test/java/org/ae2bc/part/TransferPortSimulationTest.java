@@ -4,6 +4,7 @@ import appeng.api.config.Actionable;
 import appeng.api.parts.IPartHost;
 import appeng.api.networking.IManagedGridNode;
 import appeng.api.stacks.AEItemKey;
+import appeng.api.stacks.AEFluidKey;
 import appeng.api.stacks.GenericStack;
 import appeng.core.definitions.AEItems;
 import net.minecraft.core.BlockPos;
@@ -12,6 +13,7 @@ import net.minecraft.server.level.ServerLevel;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.item.Items;
 import net.minecraft.world.level.block.Blocks;
+import net.minecraft.world.level.material.Fluids;
 import net.minecraft.world.level.block.entity.ChestBlockEntity;
 import net.neoforged.neoforge.capabilities.Capabilities;
 import net.neoforged.neoforge.items.ItemStackHandler;
@@ -31,6 +33,24 @@ import java.util.UUID;
 
 class TransferPortSimulationTest {
     private static final GenericStack STONE = new GenericStack(AEItemKey.of(Items.STONE), 2);
+
+    @Test
+    void disabledPrecheckSkipsFullInventorySimulationButKeepsInterfaceAndFilterChecks() {
+        Fixture fixture = new Fixture();
+        fixture.handler.setStackInSlot(0, new ItemStack(Items.DIRT, 64));
+        fixture.port.getData().setInputPrecheck(false);
+        Mockito.clearInvocations(fixture.handler);
+        Assertions.assertEquals(2, fixture.reserve(MaterialOutputMode.NORMAL));
+        Mockito.verify(fixture.handler, Mockito.never()).insertItem(
+                Mockito.anyInt(), Mockito.any(ItemStack.class), Mockito.anyBoolean());
+        Assertions.assertEquals(0, fixture.port.reserve(fixture.manager,
+                new GenericStack(AEFluidKey.of(Fluids.WATER), 1000), MaterialOutputMode.NORMAL, new Pp2mpInsertPlan()));
+        fixture.port.getFilterMarkers().setStack(0, new GenericStack(AEItemKey.of(Items.DIRT), 0));
+        Assertions.assertEquals(0, fixture.reserve(MaterialOutputMode.NORMAL));
+        fixture.port.getFilterMarkers().setStack(0, null);
+        fixture.port.bound = false;
+        Assertions.assertEquals(0, fixture.reserve(MaterialOutputMode.NORMAL));
+    }
 
     @Test
     void realPortSimulatesOnceAndRetainsSharedSlotReservation() {

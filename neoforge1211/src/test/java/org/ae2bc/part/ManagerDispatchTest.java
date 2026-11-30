@@ -14,6 +14,8 @@ import appeng.api.stacks.GenericStack;
 import appeng.api.stacks.KeyCounter;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.core.HolderLookup;
+import net.minecraft.core.BlockPos;
+import net.minecraft.core.Direction;
 import net.minecraft.core.RegistryAccess;
 import net.minecraft.core.component.DataComponents;
 import net.minecraft.core.registries.BuiltInRegistries;
@@ -21,6 +23,10 @@ import net.minecraft.nbt.CompoundTag;
 import net.minecraft.network.chat.Component;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.item.Items;
+import net.minecraft.world.level.Level;
+import net.minecraft.world.level.block.Blocks;
+import net.minecraft.world.level.block.entity.ChestBlockEntity;
+import net.neoforged.neoforge.capabilities.Capabilities;
 import net.neoforged.neoforge.items.ItemStackHandler;
 import org.ae2bc.core.constant.Pp2mpTaskKeys;
 import org.ae2bc.core.constant.Pp2mpUnitManagerKeys;
@@ -31,6 +37,9 @@ import org.ae2bc.core.unit.RedstoneMode;
 import org.ae2bc.core.unit.UnitPortType;
 import org.ae2bc.part.general.Pp2mpGridService;
 import org.ae2bc.part.general.Pp2mpInsertPlan;
+import org.ae2bc.part.input.Pp2mpInputData;
+import org.ae2bc.part.input.Pp2mpInputLogic;
+import org.ae2bc.part.input.Pp2mpInputPart;
 import org.ae2bc.part.unit.manager.Pp2mpUnitManagerData;
 import appeng.api.stacks.AEFluidKey;
 import net.minecraft.world.level.material.Fluids;
@@ -46,9 +55,12 @@ import org.ae2bc.pattern.PatternTestSupport;
 import org.ae2bc.pattern.MaterialOutputAttr;
 import org.ae2bc.pattern.Pp2mpPatternDetails;
 import org.ae2bc.pattern.Pp2mpPatternItem;
+import org.ae2bc.pattern.Pp2mpTaskPlan;
+import org.ae2bc.registry.ItemRegistry;
 import org.junit.jupiter.api.Assertions;
 import org.junit.jupiter.api.Test;
 import org.mockito.Mockito;
+import org.mockito.MockMakers;
 
 import java.util.ArrayList;
 import java.util.List;
@@ -63,6 +75,148 @@ import java.util.HashMap;
 class ManagerDispatchTest {
     private static final AEKey MATERIAL = AEItemKey.of(Items.STONE);
     private static final AEKey PRODUCT = AEItemKey.of(Items.DIAMOND);
+
+    @Test
+    void compiledAndDirectPlansKeepTheSameModesGapsAndFrozenPortAssignments() {
+        for (OutputPortMode mode : OutputPortMode.values()) {
+            for (MaterialOutputMode output : List.of(
+                    MaterialOutputMode.NORMAL, MaterialOutputMode.DROP, MaterialOutputMode.PLACE)) {
+                MaterialOutputAttr config = MaterialOutputAttr.EMPTY
+                        .withMode(0, output).withMode(1, output).withMode(2, output);
+                ItemStack encoded = Pp2mpPatternItem.encodePattern(PatternDetailsHelper.encodeProcessingPattern(
+                        Arrays.asList(new GenericStack(MATERIAL, 2), null,
+                                new GenericStack(AEItemKey.of(Items.DIRT), 1)),
+                        List.of(new GenericStack(PRODUCT, 1))), config);
+                IPatternDetails pattern = new Pp2mpPatternDetails(AEItemKey.of(encoded), null);
+                Pp2mpTaskPlan.InputTemplate template = new Pp2mpTaskPlan.InputTemplate(pattern);
+                Fixture direct = new Fixture();
+                Fixture compiled = new Fixture();
+                int required = switch (mode) {
+                    case NORMAL -> 1;
+                    case SAME_TYPE -> 2;
+                    case SLOT_EXCLUSIVE, SINGLE -> 3;
+                };
+                for (Fixture fixture : List.of(direct, compiled)) {
+                    fixture.data.apply(InputConfig.builder(InputConfig.DEFAULT).outputPortMode(mode).build());
+                    for (int index = 0; index < required - 1; index++) {
+                        fixture.port(output.matchPort(), 64);
+                    }
+                }
+                UUID task = UUID.randomUUID();
+                Assertions.assertFalse(direct.acceptPattern(pattern));
+                Assertions.assertFalse(compiled.logic.tryAcceptBatch(template, IActionSource.empty(), task));
+                Assertions.assertTrue(compiled.data.getPortAssignments().isEmpty());
+                for (Fixture fixture : List.of(direct, compiled)) {
+                    fixture.port(output.matchPort(), 64);
+                    fixture.port(output.matchPort(), 64);
+                }
+                Assertions.assertTrue(direct.acceptPattern(pattern));
+                Assertions.assertTrue(compiled.logic.tryAcceptBatch(template, IActionSource.empty(), task));
+                Assertions.assertEquals(direct.data.getPlannedSend(), compiled.data.getPlannedSend());
+                Assertions.assertEquals(direct.data.getPortAssignments(), compiled.data.getPortAssignments());
+                Assertions.assertEquals(required + 1, compiled.data.getPortAssignments().size());
+                for (Fixture fixture : List.of(direct, compiled)) {
+                    fixture.data.apply(InputConfig.builder(InputConfig.DEFAULT)
+                            .outputPortMode(OutputPortMode.NORMAL).build());
+                    Assertions.assertTrue(fixture.data.getPortAssignments().values().stream()
+                            .allMatch(assignment -> assignment.getMode() == mode));
+                    for (int tick = 0; tick < 3; tick++) {
+                        fixture.logic.tick(1);
+                    }
+                    Assertions.assertTrue(fixture.data.getPlannedSend().isEmpty());
+                }
+                Assertions.assertEquals(direct.data.getPortAssignments(), compiled.data.getPortAssignments());
+                Assertions.assertEquals(2, template.materials().size());
+                Assertions.assertEquals(Map.of(1, output), template.emptySlots());
+            }
+        }
+    }
+
+    @Test
+    void realTransferPortsMixCapacityChecksAndBufferWithoutDuplicatingDelivery() {
+        Fixture fixture = new Fixture();
+        ItemStackHandler limited = new ItemStackHandler(1) {
+            @Override
+            public int getSlotLimit(int slot) {
+                return 2;
+            }
+        };
+        ItemStackHandler full = Mockito.spy(new ItemStackHandler(1));
+        full.setStackInSlot(0, new ItemStack(Items.DIRT, 64));
+        fixture.realTransferPort(limited);
+        Pp2mpUnitTransferPortPart buffered = fixture.realTransferPort(full);
+        buffered.getData().setSyncEnabled(false);
+        buffered.getData().setInputPrecheck(false);
+        Mockito.clearInvocations(full);
+        Assertions.assertTrue(fixture.accept(8));
+        Mockito.verify(full, Mockito.never()).insertItem(
+                Mockito.anyInt(), Mockito.any(ItemStack.class), Mockito.anyBoolean());
+        fixture.logic.tick(1);
+        Assertions.assertEquals(2, limited.getStackInSlot(0).getCount());
+        Assertions.assertEquals(6, fixture.data.getPlannedSend().getFirst().stack().amount());
+        Assertions.assertFalse(fixture.accept(8));
+        full.setStackInSlot(0, ItemStack.EMPTY);
+        fixture.logic.tick(1);
+        fixture.logic.tick(1);
+        Assertions.assertEquals(2, limited.getStackInSlot(0).getCount());
+        Assertions.assertEquals(6, full.getStackInSlot(0).getCount());
+        Assertions.assertTrue(fixture.data.getPlannedSend().isEmpty());
+    }
+
+    @Test
+    void worldPortsCanWaitWithoutSimulatingAndResumeAfterReload() {
+        for (MaterialOutputMode mode : List.of(MaterialOutputMode.DROP, MaterialOutputMode.PLACE)) {
+            Fixture fixture = new Fixture();
+            fixture.data.apply(InputConfig.builder(InputConfig.DEFAULT).inputPrecheck(false).build());
+            Pp2mpUnitOutputTypePortPart port = fixture.port(mode.matchPort(), 0);
+            Mockito.when(port.canOutput(Mockito.same(fixture.part), Mockito.any(GenericStack.class),
+                    Mockito.eq(mode))).thenReturn(true);
+            Assertions.assertTrue(fixture.accept(List.of(new GenericStack(MATERIAL, 8)),
+                    MaterialOutputAttr.EMPTY.withMode(0, mode)));
+            Mockito.verify(port, Mockito.never()).output(Mockito.any(), Mockito.any(), Mockito.any(),
+                    Mockito.eq(Actionable.SIMULATE));
+            fixture.logic.tick(1);
+            Assertions.assertEquals(8, fixture.data.getPlannedSend().getFirst().stack().amount());
+            CompoundTag saved = new CompoundTag();
+            HolderLookup.Provider registries = RegistryAccess.fromRegistryOfRegistries(BuiltInRegistries.REGISTRY);
+            fixture.data.writeTaskState(saved, registries);
+            fixture.data.readTaskState(saved, registries);
+            port.getData().setInputPrecheck(true);
+            Mockito.when(port.output(Mockito.same(fixture.part), Mockito.any(GenericStack.class),
+                    Mockito.eq(mode), Mockito.eq(Actionable.MODULATE)))
+                    .thenAnswer(call -> Math.min(3L, call.getArgument(1, GenericStack.class).amount()));
+            fixture.logic.tick(1);
+            Assertions.assertEquals(5, fixture.data.getPlannedSend().getFirst().stack().amount());
+            fixture.logic.tick(1);
+            fixture.logic.tick(1);
+            Assertions.assertTrue(fixture.data.getPlannedSend().isEmpty());
+        }
+    }
+
+    @Test
+    void disabledWorldPrecheckStillEnforcesAllFeedingModes() {
+        for (OutputPortMode mode : OutputPortMode.values()) {
+            Fixture fixture = new Fixture();
+            fixture.data.apply(InputConfig.builder(InputConfig.DEFAULT)
+                    .inputPrecheck(false).outputPortMode(mode).build());
+            Pp2mpUnitOutputTypePortPart first = fixture.port(UnitPortType.DROP, 0);
+            Mockito.when(first.canOutput(Mockito.same(fixture.part), Mockito.any(GenericStack.class),
+                    Mockito.eq(MaterialOutputMode.DROP))).thenReturn(true);
+            List<GenericStack> materials = List.of(
+                    new GenericStack(MATERIAL, 1), new GenericStack(AEItemKey.of(Items.OAK_LOG), 1));
+            MaterialOutputAttr attr = MaterialOutputAttr.EMPTY
+                    .withMode(0, MaterialOutputMode.DROP).withMode(1, MaterialOutputMode.DROP);
+            if (mode == OutputPortMode.NORMAL) {
+                Assertions.assertTrue(fixture.accept(materials, attr));
+            } else {
+                Assertions.assertFalse(fixture.accept(materials, attr));
+                Pp2mpUnitOutputTypePortPart second = fixture.port(UnitPortType.DROP, 0);
+                Mockito.when(second.canOutput(Mockito.same(fixture.part), Mockito.any(GenericStack.class),
+                        Mockito.eq(MaterialOutputMode.DROP))).thenReturn(true);
+                Assertions.assertTrue(fixture.accept(materials, attr));
+            }
+        }
+    }
 
     @Test
     void managerDoesNotAllocateTwoMaterialsIntoOneSharedEmptySlot() {
@@ -465,6 +619,48 @@ class ManagerDispatchTest {
     }
 
     @Test
+    void singleWrappedFullPatternsKeepSparseSlotsThroughTheInput() {
+        for (boolean pp2mp : new boolean[]{false, true}) {
+            Fixture fixture = new Fixture();
+            fixture.exclusive();
+            Pp2mpUnitTransferPortPart first = fixture.port(8);
+            Pp2mpUnitTransferPortPart empty = fixture.port(0);
+            Pp2mpUnitTransferPortPart last = fixture.port(8);
+            ItemStack encoded = PatternDetailsHelper.encodeProcessingPattern(
+                    Arrays.asList(new GenericStack(MATERIAL, 2), null, new GenericStack(MATERIAL, 3)),
+                    List.of(new GenericStack(PRODUCT, 1)));
+            IPatternDetails original = pp2mp
+                    ? new Pp2mpPatternDetails(Objects.requireNonNull(AEItemKey.of(
+                            Pp2mpPatternItem.encodePattern(encoded, MaterialOutputAttr.EMPTY))), null)
+                    : PatternTestSupport.processing(encoded);
+            IPatternDetails wrapped = new PatternTestSupport.ScaledPattern(original, 1);
+            Pp2mpInputData data = new Pp2mpInputData(() -> { }, () -> { });
+            Pp2mpInputPart input = Mockito.mock(Pp2mpInputPart.class);
+            IManagedGridNode node = Mockito.mock(IManagedGridNode.class);
+            IGrid grid = Mockito.mock(IGrid.class);
+            Mockito.when(input.getData()).thenReturn(data);
+            Mockito.when(input.getHost()).thenReturn(fixture.host);
+            Mockito.when(input.getLevel()).thenReturn(fixture.level);
+            Mockito.when(input.getFrequency()).thenReturn((short) 1);
+            Mockito.when(node.isActive()).thenReturn(true);
+            Mockito.when(node.getGrid()).thenReturn(grid);
+            Mockito.when(grid.getService(Pp2mpGridService.class)).thenReturn(fixture.service);
+            Mockito.when(fixture.service.getEndpoints((short) 1)).thenReturn(List.of(fixture.logic));
+            KeyCounter[] received = {new KeyCounter()};
+            received[0].add(MATERIAL, 5);
+            Assertions.assertTrue(new Pp2mpInputLogic(input, node).pushPattern(wrapped, received));
+            Assertions.assertFalse(data.hasBatchTask());
+            Assertions.assertEquals(Map.of("port-0", 0, "port-1", 1, "port-2", 2), fixture.slotAssignments());
+            fixture.logic.tick(1);
+            Mockito.verify(first).output(fixture.part, new GenericStack(MATERIAL, 2),
+                    MaterialOutputMode.NORMAL, Actionable.MODULATE);
+            Mockito.verify(last).output(fixture.part, new GenericStack(MATERIAL, 3),
+                    MaterialOutputMode.NORMAL, Actionable.MODULATE);
+            Mockito.verify(empty, Mockito.never()).output(Mockito.any(), Mockito.any(), Mockito.any(), Mockito.any());
+        }
+    }
+
+    @Test
     void singleLimitAccumulatesAcrossIngredientSlotsAndIgnoresEmptySlots() {
         Fixture fixture = new Fixture();
         fixture.data.apply(InputConfig.builder(InputConfig.DEFAULT).outputPortMode(OutputPortMode.SINGLE).build());
@@ -830,13 +1026,31 @@ class ManagerDispatchTest {
             return port;
         }
 
+        private Pp2mpUnitTransferPortPart realTransferPort(ItemStackHandler handler) {
+            TestTransferPort port = new TestTransferPort();
+            BlockPos pos = new BlockPos(this.nextPortId++, 0, 0);
+            ChestBlockEntity entity = new ChestBlockEntity(pos, Blocks.CHEST.defaultBlockState());
+            entity.setLevel(this.level);
+            port.setPartHostInfo(Direction.NORTH, this.host, entity);
+            port.getData().apply(this.data.getConfig());
+            Mockito.when(this.level.dimension()).thenReturn(Level.OVERWORLD);
+            Mockito.when(this.level.isLoaded(Mockito.any(BlockPos.class))).thenReturn(true);
+            Mockito.when(this.level.getCapability(Capabilities.ItemHandler.BLOCK, pos.relative(Direction.NORTH),
+                    Direction.SOUTH)).thenReturn(handler);
+            Mockito.when(this.part.getLogic()).thenReturn(this.logic);
+            this.ports.get(UnitPortType.TRANSFER).add(port);
+            return port;
+        }
+
         private Pp2mpUnitOutputTypePortPart port(UnitPortType type, long capacity) {
             if (type == UnitPortType.TRANSFER) {
                 return this.port(capacity);
             }
             Pp2mpUnitOutputTypePortPart port = switch (type) {
-                case DROP -> Mockito.mock(Pp2mpUnitDropPortPart.class);
-                case PLACE -> Mockito.mock(Pp2mpUnitPlacePortPart.class);
+                case DROP -> Mockito.mock(Pp2mpUnitDropPortPart.class,
+                        Mockito.withSettings().mockMaker(MockMakers.INLINE));
+                case PLACE -> Mockito.mock(Pp2mpUnitPlacePortPart.class,
+                        Mockito.withSettings().mockMaker(MockMakers.INLINE));
                 default -> throw new IllegalArgumentException("Not an output port");
             };
             this.configurePort(port, type, capacity);
@@ -891,6 +1105,17 @@ class ManagerDispatchTest {
                 inputs[slot].add(required[slot].getPossibleInputs()[0].what(), required[slot].getMultiplier());
             }
             return this.logic.tryAcceptTask(pattern, inputs, IActionSource.empty(), UUID.randomUUID());
+        }
+    }
+
+    private static final class TestTransferPort extends Pp2mpUnitTransferPortPart {
+        private TestTransferPort() {
+            super(ItemRegistry.PP2MP_UNIT_PORT_TRANSFER.get());
+        }
+
+        @Override
+        public boolean isBoundTo(Pp2mpUnitManagerPart manager) {
+            return true;
         }
     }
 }

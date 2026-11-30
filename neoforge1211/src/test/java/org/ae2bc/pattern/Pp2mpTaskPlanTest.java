@@ -4,12 +4,15 @@ import appeng.api.crafting.IPatternDetails;
 import appeng.api.crafting.PatternDetailsHelper;
 import appeng.api.stacks.*;
 import appeng.crafting.pattern.AEProcessingPattern;
+import net.minecraft.core.Direction;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.item.Items;
-import net.minecraft.world.level.Level;
 import net.minecraft.world.level.material.Fluids;
+import org.ae2bc.core.dispatch.TaskSplitMode;
 import org.ae2bc.core.pattern.MaterialOutputMode;
+import org.ae2bc.pattern.PatternTestSupport.ScaledPattern;
 import org.ae2bc.registry.component.ComponentRegistry;
+import org.ae2bc.storage.PendingMaterial;
 import org.junit.jupiter.api.Assertions;
 import org.junit.jupiter.api.Test;
 
@@ -42,6 +45,68 @@ class Pp2mpTaskPlanTest {
     }
 
     @Test
+    void compiledMaterialsPreserveSparseSlotsDirectionsAndIndependentMachineOffers() {
+        AEKey stone = AEItemKey.of(Items.STONE);
+        AEKey water = AEFluidKey.of(Fluids.WATER);
+        MaterialOutputAttr config = MaterialOutputAttr.EMPTY
+                .withDirection(0, Direction.EAST).withDirection(2, Direction.NORTH)
+                .withMode(1, MaterialOutputMode.DROP).withMode(2, MaterialOutputMode.PLACE);
+        ItemStack encoded = Pp2mpPatternItem.encodePattern(PatternDetailsHelper.encodeProcessingPattern(
+                Arrays.asList(new GenericStack(stone, 2), null, new GenericStack(stone, 4),
+                        new GenericStack(water, 1000), null),
+                List.of(new GenericStack(AEItemKey.of(Items.DIAMOND), 1))), config);
+        IPatternDetails pattern = new Pp2mpPatternDetails(AEItemKey.of(encoded), null);
+        Pp2mpTaskPlan.InputTemplate template = new Pp2mpTaskPlan.InputTemplate(pattern);
+        Assertions.assertTrue(template.hasMaterialPlan());
+        Assertions.assertEquals(List.of(
+                new PendingMaterial(new GenericStack(stone, 2), MaterialOutputMode.NORMAL, 0),
+                new PendingMaterial(new GenericStack(stone, 4), MaterialOutputMode.PLACE, 2),
+                new PendingMaterial(new GenericStack(water, 1000), MaterialOutputMode.NORMAL, 3)), template.materials());
+        Assertions.assertEquals(Map.of(1, MaterialOutputMode.DROP), template.emptySlots());
+        Assertions.assertEquals(Arrays.asList(Direction.EAST, Direction.NORTH, null),
+                template.externalInputs().keySet().stream().toList());
+        Assertions.assertEquals(Map.of(stone, 2L), template.externalInputs().get(Direction.EAST));
+        Assertions.assertEquals(Map.of(stone, 4L), template.externalInputs().get(Direction.NORTH));
+        Assertions.assertEquals(Map.of(water, 1000L), template.externalInputs().get(null));
+        Assertions.assertThrows(UnsupportedOperationException.class, () -> template.materials().clear());
+        Assertions.assertThrows(UnsupportedOperationException.class, () -> template.emptySlots().clear());
+        Assertions.assertThrows(UnsupportedOperationException.class, () -> template.externalInputs().clear());
+        Assertions.assertThrows(UnsupportedOperationException.class,
+                () -> template.externalInputs().get(Direction.EAST).clear());
+
+        KeyCounter[] first = template.offer();
+        for (KeyCounter counter : first) {
+            counter.clear();
+        }
+        KeyCounter[] second = template.offer();
+        Assertions.assertNotSame(first, second);
+        Assertions.assertNotSame(first[0], second[0]);
+        Assertions.assertEquals(Map.of(stone, 6L, water, 1000L), Pp2mpTaskPlan.amounts(second));
+        Pp2mpTaskPlan.InputTemplate restored = new Pp2mpTaskPlan.InputTemplate(
+                Pp2mpTaskPlan.restore(pattern.getDefinition(), null));
+        Assertions.assertEquals(template.materials(), restored.materials());
+        Assertions.assertEquals(template.emptySlots(), restored.emptySlots());
+        Assertions.assertEquals(template.externalInputs(), restored.externalInputs());
+        Assertions.assertThrows(IllegalArgumentException.class, () -> template.validate(first));
+    }
+
+    @Test
+    void unknownAndFakePatternsKeepTheirExistingCounterAndTicketPath() {
+        IPatternDetails base = Pp2mpTaskPlanTest.vanilla(2, 2, 1);
+        Pp2mpTaskPlan.InputTemplate unknown = new Pp2mpTaskPlan.InputTemplate(new ScaledPattern(base, 2));
+        Assertions.assertFalse(unknown.hasMaterialPlan());
+        Assertions.assertEquals(Map.of(AEItemKey.of(Items.STONE), 4L, AEItemKey.of(Items.DIRT), 4L),
+                Pp2mpTaskPlan.amounts(unknown.offer()));
+        ItemStack fake = Pp2mpPatternItem.encodePattern(base.getDefinition().toStack(),
+                MaterialOutputAttr.EMPTY.withMode(1, MaterialOutputMode.FAKE_CRAFTING_CONVERTER));
+        Pp2mpTaskPlan.InputTemplate tickets = new Pp2mpTaskPlan.InputTemplate(
+                new Pp2mpPatternDetails(AEItemKey.of(fake), null));
+        Assertions.assertFalse(tickets.hasMaterialPlan());
+        Assertions.assertEquals(Map.of(AEItemKey.of(Items.STONE), 2L, AEItemKey.of(Items.DIRT), 2L),
+                Pp2mpTaskPlan.amounts(tickets.offer()));
+    }
+
+    @Test
     void ecoStyleMergedVanillaPatternIsSplitIntoOriginalRecipes() {
         IPatternDetails base = Pp2mpTaskPlanTest.vanilla(2, 2, 1);
         IPatternDetails merged = new ScaledPattern(base, 64);
@@ -68,6 +133,61 @@ class Pp2mpTaskPlanTest {
         Assertions.assertEquals(MaterialOutputMode.DROP, MaterialOutputModeResolver.resolve(single, 1));
     }
 
+    @Test
+    void fullModeRestoresExternalCopiesWithoutSplittingConfiguredBatches() {
+        IPatternDetails original = Pp2mpTaskPlanTest.pp2mp(20, 20, 10, 10);
+        IPatternDetails merged = new ScaledPattern(original, 50);
+        KeyCounter[] received = Pp2mpTaskPlanTest.inputs(1000, 1000);
+        Assertions.assertTrue(Pp2mpTaskPlan.requiresPlanning(merged, received));
+        Pp2mpTaskPlan plan = Pp2mpTaskPlan.resolve(merged, received, null, TaskSplitMode.FULL);
+        Assertions.assertEquals(50, plan.totalUnits());
+        Assertions.assertEquals(original.getDefinition(), plan.pattern());
+        IPatternDetails single = Pp2mpTaskPlan.restore(plan.pattern(), null);
+        Assertions.assertEquals(10, Pp2mpTaskBatch.configuredBatchCount(single));
+        Assertions.assertEquals(10, single.getPrimaryOutput().amount());
+        Assertions.assertEquals(MaterialOutputMode.DROP, MaterialOutputModeResolver.resolve(single, 1));
+        Pp2mpTaskPlan.InputTemplate template = new Pp2mpTaskPlan.InputTemplate(single);
+        for (long copy = 0; copy < plan.totalUnits(); copy++) {
+            Assertions.assertEquals(Map.of(AEItemKey.of(Items.STONE), 20L, AEItemKey.of(Items.DIRT), 20L),
+                    Pp2mpTaskPlan.amounts(template.offer(plan.inputs())));
+            template.deduct(plan.inputs());
+        }
+        Assertions.assertTrue(Pp2mpTaskPlan.amounts(plan.inputs()).isEmpty());
+        Assertions.assertEquals(1000, received[0].get(AEItemKey.of(Items.STONE)));
+    }
+
+    @Test
+    void ordinarySingleRecipesSkipPlanningButMergedCountersDoNot() {
+        for (IPatternDetails original : List.of(Pp2mpTaskPlanTest.vanilla(20, 20, 10),
+                Pp2mpTaskPlanTest.pp2mp(20, 20, 10, 10))) {
+            Assertions.assertFalse(Pp2mpTaskPlan.requiresPlanning(original, Pp2mpTaskPlanTest.inputs(20, 20)));
+            KeyCounter[] received = Pp2mpTaskPlanTest.inputs(1000, 1000);
+            Assertions.assertTrue(Pp2mpTaskPlan.requiresPlanning(original, received));
+            Pp2mpTaskPlan plan = Pp2mpTaskPlan.resolve(original, received, null, TaskSplitMode.FULL);
+            Assertions.assertEquals(50, plan.totalUnits());
+            Assertions.assertEquals(original.getDefinition(), plan.pattern());
+        }
+    }
+
+    @Test
+    void fullModeRejectsNonlinearOutputsAndOverflowWithoutChangingReceivedMaterials() {
+        IPatternDetails original = Pp2mpTaskPlanTest.vanilla(2, 2, 1);
+        IPatternDetails nonlinear = new ScaledPattern(original, 10) {
+            @Override
+            public List<GenericStack> getOutputs() {
+                return List.of(new GenericStack(AEItemKey.of(Items.DIAMOND), 11));
+            }
+        };
+        KeyCounter[] received = Pp2mpTaskPlanTest.inputs(20, 20);
+        Assertions.assertThrows(IllegalArgumentException.class,
+                () -> Pp2mpTaskPlan.resolve(nonlinear, received, null, TaskSplitMode.FULL));
+        Assertions.assertThrows(ArithmeticException.class,
+                () -> Pp2mpTaskPlan.resolve(new ScaledPattern(original, Long.MAX_VALUE),
+                        received, null, TaskSplitMode.FULL));
+        Assertions.assertEquals(Map.of(AEItemKey.of(Items.STONE), 20L, AEItemKey.of(Items.DIRT), 20L),
+                Pp2mpTaskPlan.amounts(received));
+    }
+
     /* 独立标记按原子批次归一，第三方合并倍数只增加批数，不重复放大标记。 */
     @Test
     void independentMarkerDividesOnceAndSurvivesDefinitionPersistence() {
@@ -87,6 +207,11 @@ class Pp2mpTaskPlanTest {
         Assertions.assertEquals(List.of(new GenericStack(AEItemKey.of(Items.DIAMOND), 1)), single.getOutputs());
         Assertions.assertEquals(marker, original.getDefinition().get(ComponentRegistry.REAL_OUTPUT_MARKER));
         Assertions.assertEquals(plan.pattern(), Pp2mpTaskPlan.singleDefinition(single));
+        Pp2mpTaskPlan full = Pp2mpTaskPlan.resolve(
+                new ScaledPattern(original, 50), Pp2mpTaskPlanTest.inputs(1000, 1000), null, TaskSplitMode.FULL);
+        Assertions.assertEquals(50, full.totalUnits());
+        Assertions.assertEquals(original.getDefinition(), full.pattern());
+        Assertions.assertEquals(marker, full.pattern().get(ComponentRegistry.REAL_OUTPUT_MARKER));
     }
 
     @Test
@@ -205,54 +330,5 @@ class Pp2mpTaskPlanTest {
         };
         Assertions.assertThrows(IllegalArgumentException.class, () -> Pp2mpTaskPlan.resolve(
                 incorrect, Pp2mpTaskPlanTest.inputs(4, 4), null));
-    }
-
-    private static class ScaledPattern implements IPatternDetails {
-        private final IPatternDetails original;
-        private final long copies;
-
-        private ScaledPattern(IPatternDetails original, long copies) {
-            this.original = original;
-            this.copies = copies;
-        }
-
-        @Override
-        public AEItemKey getDefinition() {
-            return this.original.getDefinition();
-        }
-
-        @Override
-        public IInput[] getInputs() {
-            IInput[] base = this.original.getInputs();
-            IInput[] result = new IInput[base.length];
-            for (int slot = 0; slot < base.length; slot++) {
-                IInput input = base[slot];
-                result[slot] = new IInput() {
-                    public GenericStack[] getPossibleInputs() {
-                        return input.getPossibleInputs();
-                    }
-
-                    public long getMultiplier() {
-                        return Math.multiplyExact(input.getMultiplier(), ScaledPattern.this.copies);
-                    }
-
-                    public boolean isValid(AEKey key, Level level) {
-                        return input.isValid(key, level);
-                    }
-
-                    public AEKey getRemainingKey(AEKey key) {
-                        return input.getRemainingKey(key);
-                    }
-                };
-            }
-            return result;
-        }
-
-        @Override
-        public List<GenericStack> getOutputs() {
-            return this.original.getOutputs().stream()
-                    .map(stack -> new GenericStack(stack.what(), Math.multiplyExact(stack.amount(), this.copies)))
-                    .toList();
-        }
     }
 }

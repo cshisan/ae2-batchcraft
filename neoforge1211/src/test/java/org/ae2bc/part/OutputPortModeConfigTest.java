@@ -27,7 +27,7 @@ class OutputPortModeConfigTest {
             Pp2mpInputData input = new Pp2mpInputData(() -> { }, () -> { });
             Pp2mpUnitManagerData manager = new Pp2mpUnitManagerData(Items.STONE, () -> { }, () -> { });
             Pp2mpUnitOutputTypePortData port = new Pp2mpUnitOutputTypePortData(() -> { }, () -> { });
-            input.update(InputConfig.builder(input.getConfig()).outputPortMode(mode).build());
+            input.update(InputConfig.builder(input.getConfig()).outputPortMode(mode).inputPrecheck(false).build());
             manager.apply(input.getConfig());
             port.apply(manager.getConfig());
             port.setPriority(42);
@@ -41,6 +41,7 @@ class OutputPortModeConfigTest {
             Assertions.assertEquals(mode, input.getConfig().unit().outputPortMode());
             Assertions.assertEquals(mode, manager.getConfig().unit().outputPortMode());
             Assertions.assertEquals(mode, port.getOutputPortMode());
+            Assertions.assertFalse(port.isInputPrecheck());
             RegistryFriendlyByteBuf buffer = new RegistryFriendlyByteBuf(Unpooled.buffer(),
                     RegistryAccess.fromRegistryOfRegistries(BuiltInRegistries.REGISTRY), ConnectionType.NEOFORGE);
             try {
@@ -56,6 +57,7 @@ class OutputPortModeConfigTest {
                 Assertions.assertEquals(mode, clientInput.getConfig().unit().outputPortMode());
                 Assertions.assertEquals(mode, clientManager.getConfig().unit().outputPortMode());
                 Assertions.assertEquals(mode, clientPort.getOutputPortMode());
+                Assertions.assertFalse(clientPort.isInputPrecheck());
                 Assertions.assertEquals(42, clientPort.getPriority());
                 Assertions.assertEquals(0, buffer.readableBytes());
             } finally {
@@ -71,7 +73,7 @@ class OutputPortModeConfigTest {
         Pp2mpUnitOutputTypePortData port = new Pp2mpUnitOutputTypePortData(
                 saves::incrementAndGet, updates::incrementAndGet);
         UnitConfig config = new UnitConfig(InputConfig.builder(InputConfig.DEFAULT)
-                .outputPortMode(OutputPortMode.SINGLE).build());
+                .outputPortMode(OutputPortMode.SINGLE).inputPrecheck(false).build());
         port.apply(config);
         for (int repeat = 0; repeat < 100; repeat++) {
             port.apply(config);
@@ -80,11 +82,14 @@ class OutputPortModeConfigTest {
         Assertions.assertEquals(1, updates.get());
         port.setSyncEnabled(false);
         port.setOutputPortMode(OutputPortMode.SAME_TYPE);
+        port.setInputPrecheck(true);
         port.apply(config);
         Assertions.assertEquals(OutputPortMode.SAME_TYPE, port.getOutputPortMode());
+        Assertions.assertTrue(port.isInputPrecheck());
         port.setSyncEnabled(true);
         port.apply(config);
         Assertions.assertEquals(OutputPortMode.SINGLE, port.getOutputPortMode());
+        Assertions.assertFalse(port.isInputPrecheck());
         Assertions.assertEquals(2, saves.get());
     }
 }

@@ -133,7 +133,7 @@ public class Pp2mpInputData implements ConfigCenter<InputConfig> {
                 GeneralPageAttrCodec.extractionParam(general),
                 TaskAllocationMode.null2defaultOf(data.getInt(Pp2mpInputKeys.TASK_ALLOCATION_MODE)),
                 TaskSplitMode.null2defaultOf(data.getInt(Pp2mpInputKeys.TASK_SPLIT_MODE)),
-                GeneralPageAttrCodec.blocking(general)
+                GeneralPageAttrCodec.blocking(general), GeneralPageAttrCodec.inputPrecheck(general)
         );
         this.roundRobinCursor = data.getInt(Pp2mpInputKeys.ROUND_ROBIN_CURSOR);
         this.legacyProviderUpgrades.clear();
@@ -172,7 +172,8 @@ public class Pp2mpInputData implements ConfigCenter<InputConfig> {
                 unit.redstonePortParam(),
                 general.extractionParam(),
                 taskAllocationMode,
-                taskSplitMode, general.blocking()
+                taskSplitMode, general.blocking(),
+                general.inputPrecheck()
         );
 
         return !previous.equals(this.config);

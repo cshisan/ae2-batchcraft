@@ -132,24 +132,42 @@ public class Pp2mpUnitManagerLogic extends Pp2mpTaskLogic {
     /* 为本次完整交付分配端口，并直接按样板记录产物数量。 */
     @Override
     public boolean tryAcceptTask(IPatternDetails pattern, KeyCounter[] inputs, IActionSource source, UUID taskId) {
+        return this.acceptTask(pattern, inputs, null, taskId);
+    }
+
+    @Override
+    public boolean tryAcceptBatch(Pp2mpTaskPlan.InputTemplate template, IActionSource source, UUID taskId) {
+        return template.hasMaterialPlan()
+                ? this.acceptTask(template.pattern(), null, template, taskId)
+                : super.tryAcceptBatch(template, source, taskId);
+    }
+
+    /* 静态材料可复用，端口额度与容量模拟仍按每笔任务独立建立。 */
+    private boolean acceptTask(
+            IPatternDetails pattern, @Nullable KeyCounter[] inputs, @Nullable Pp2mpTaskPlan.InputTemplate template,
+            UUID taskId
+    ) {
         if (this.hasAcceptedTask(taskId)) {
             return true;
         }
-        boolean available = pattern != null && inputs != null && taskId != null
+        boolean available = pattern != null && (inputs != null || template != null) && taskId != null
                 && this.canAcceptTask();
         if (!available) {
             if (Ae2bcMod.LOGGER.isDebugEnabled()) {
                 Ae2bcMod.LOGGER.debug(
                         "[P2MP Task] manager rejected before planning endpointId={} pattern={} inputs={} canAcceptTask={}",
-                        this.getEndpointId(), pattern != null, inputs != null, false
+                        this.getEndpointId(), pattern != null, inputs != null || template != null, false
                 );
             }
             return false;
         }
 
         FakeCraftingConverterBlockEntity converter = this.findFakeTaskConverter(pattern, taskId);
-        NavigableMap<Integer, MaterialOutputMode> emptySlots = new TreeMap<>();
-        List<PendingMaterial> planSend = this.planSend(pattern, inputs, taskId, converter, emptySlots);
+        NavigableMap<Integer, MaterialOutputMode> emptySlots = template == null
+                ? new TreeMap<>() : template.emptySlots();
+        List<PendingMaterial> planSend = template == null
+                ? this.planSend(pattern, Objects.requireNonNull(inputs), taskId, converter, emptySlots)
+                : template.materials();
         Map<String, Pp2mpPortAssignment> assignments = new HashMap<>();
         if (planSend.isEmpty() || !this.canAllocate(planSend, emptySlots, assignments)) {
             if (Ae2bcMod.LOGGER.isDebugEnabled()) {
@@ -250,7 +268,7 @@ public class Pp2mpUnitManagerLogic extends Pp2mpTaskLogic {
         return !hasExclusivePort;
     }
 
-    /* 按数量预检整笔额度；传输端口共享容量预留，世界投料允许逐步完成。 */
+    /* 始终分配整笔额度；关闭预检只跳过目标容量，保留过滤和投料模式限制。 */
     private boolean canAllocateMaterial(
             Pp2mpGridService gridService, PendingMaterial material, Pp2mpInsertPlan capacity,
             Map<String, Pp2mpPortAssignment> assignments
@@ -263,9 +281,14 @@ public class Pp2mpUnitManagerLogic extends Pp2mpTaskLogic {
                 continue;
             }
             GenericStack stack = new GenericStack(material.stack().what(), requested);
-            long inserted = port instanceof Pp2mpUnitTransferPortPart transfer
-                    ? transfer.reserve(this.part, stack, material.mode(), capacity)
-                    : port.output(this.part, stack, material.mode(), Actionable.SIMULATE);
+            long inserted;
+            if (port instanceof Pp2mpUnitTransferPortPart transfer) {
+                inserted = transfer.reserve(this.part, stack, material.mode(), capacity);
+            } else if (!port.getData().isInputPrecheck()) {
+                inserted = port.canOutput(this.part, stack, material.mode()) ? requested : 0;
+            } else {
+                inserted = port.output(this.part, stack, material.mode(), Actionable.SIMULATE);
+            }
             if (inserted <= 0) {
                 continue;
             }
@@ -294,18 +317,7 @@ public class Pp2mpUnitManagerLogic extends Pp2mpTaskLogic {
             if (mapped == null) {
                 return result;
             }
-            List<GenericStack> sparse = processingPattern.getSparseInputs();
-            int lastSlot = sparse.size() - 1;
-            while (lastSlot >= 0 && sparse.get(lastSlot) == null) {
-                lastSlot--;
-            }
-            for (int slot = 0; slot < lastSlot; slot++) {
-                if (sparse.get(slot) == null) {
-                    MaterialOutputMode mode = outputConfig.mode(slot);
-                    emptySlots.put(slot, mode == MaterialOutputMode.FAKE_CRAFTING_CONVERTER
-                            ? MaterialOutputMode.NORMAL : mode);
-                }
-            }
+            Pp2mpTaskPlan.collectEmptySlots(processingPattern, outputConfig, emptySlots);
             for (Pp2mpPatternSlotMapper.SlotInput input : mapped) {
                 if (outputConfig.mode(input.slot()) == MaterialOutputMode.FAKE_CRAFTING_CONVERTER) {
                     continue;
@@ -538,10 +550,18 @@ public class Pp2mpUnitManagerLogic extends Pp2mpTaskLogic {
             if (this.redstoneRunning) {
                 this.clearRedstonePower();
             }
-            this.extractionCooldowns.clear();
-            this.collectionCooldowns.clear();
-            this.breakCooldowns.clear();
-            this.cooldownPorts.clear();
+            if (!this.extractionCooldowns.isEmpty()) {
+                this.extractionCooldowns.clear();
+            }
+            if (!this.collectionCooldowns.isEmpty()) {
+                this.collectionCooldowns.clear();
+            }
+            if (!this.breakCooldowns.isEmpty()) {
+                this.breakCooldowns.clear();
+            }
+            if (!this.cooldownPorts.isEmpty()) {
+                this.cooldownPorts.clear();
+            }
             return this.hasTaskState() ? TickRateModulation.SLOWER : TickRateModulation.SLEEP;
         }
 
@@ -640,7 +660,9 @@ public class Pp2mpUnitManagerLogic extends Pp2mpTaskLogic {
                 this.part.getFrequency(), this.part.getUnitId(), type);
         List<Pp2mpUnitPortPart> previous = this.cooldownPorts.put(type, ports);
         if (ports.isEmpty()) {
-            cooldowns.clear();
+            if (!cooldowns.isEmpty()) {
+                cooldowns.clear();
+            }
         } else if (previous != ports && !cooldowns.isEmpty()) {
             Set<Pp2mpUnitPortPart> active = Collections.newSetFromMap(new IdentityHashMap<>());
             active.addAll(ports);

@@ -4,7 +4,6 @@ import appeng.api.crafting.PatternDetailsHelper;
 import appeng.api.stacks.AEFluidKey;
 import appeng.api.stacks.AEItemKey;
 import appeng.api.stacks.GenericStack;
-import appeng.helpers.IPatternTerminalMenuHost;
 import appeng.helpers.InventoryAction;
 import appeng.menu.SlotSemantic;
 import appeng.menu.SlotSemantics;
@@ -25,6 +24,7 @@ import net.minecraft.network.chat.Component;
 import net.minecraft.resources.ResourceLocation;
 import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.world.entity.player.Inventory;
+import net.minecraft.world.entity.player.Player;
 import net.minecraft.world.inventory.MenuType;
 import net.minecraft.world.inventory.Slot;
 import net.minecraft.world.item.BlockItem;
@@ -38,17 +38,16 @@ import org.ae2bc.registry.component.ComponentRegistry;
 import org.jspecify.annotations.NonNull;
 import org.jspecify.annotations.Nullable;
 
-import java.util.ArrayList;
 import java.util.List;
 
 public final class Pp2mpEncodingTermMenu extends PatternEncodingTermMenu {
     public static final MenuType<Pp2mpEncodingTermMenu> TYPE = MenuTypeBuilder
-            .create(Pp2mpEncodingTermMenu::new, IPatternTerminalMenuHost.class)
+            .create(Pp2mpEncodingTermMenu::new, Pp2mpPatternMenuHost.class)
             .buildUnregistered(ResourceLocation.fromNamespaceAndPath(Ae2bcMod.MOD_ID, "pp2mp_encoding_term"));
     public static final SlotSemantic REAL_OUTPUT_MARKER = SlotSemantics.register("AE2BC_REAL_OUTPUT_MARKER", false);
-    private final ConfigInventory realOutputMarker = ConfigInventory.configStacks(1).allowOverstacking(true).build();
+    private final Pp2mpPatternMenuHost patternHost;
+    private final ConfigInventory realOutputMarker;
     private final @Getter FakeSlot realOutputMarkerSlot;
-    private MaterialOutputAttr outputAttr;
     @GuiSync(30012)
     private OutputAttrSync syncedOutputAttr;
 
@@ -58,8 +57,10 @@ public final class Pp2mpEncodingTermMenu extends PatternEncodingTermMenu {
     @GuiSync(30011)
     private long maximumBatchCount = PatternBatchCount.DEFAULT;
 
-    public Pp2mpEncodingTermMenu(int id, Inventory inventory, IPatternTerminalMenuHost host) {
+    public Pp2mpEncodingTermMenu(int id, Inventory inventory, Pp2mpPatternMenuHost host) {
         super(TYPE, id, inventory, host, true);
+        this.patternHost = host;
+        this.realOutputMarker = host.getRealOutputMarker();
         this.mode = EncodingMode.PROCESSING;
         this.registerClientAction(Pp2mpEncodingTermKeys.PATTERN_OUTPUT_ATTR, int[].class, this::setOutputConfigFromClient);
         this.registerClientAction(Pp2mpEncodingTermKeys.BATCH_COUNT, Long.class, this::setBatchCountFromClient);
@@ -72,37 +73,37 @@ public final class Pp2mpEncodingTermMenu extends PatternEncodingTermMenu {
                 Component.translatable("gui.ae2_batchcraft.pattern.real_output_marker"),
                 Component.translatable("gui.ae2_batchcraft.pattern.real_output_marker.hint")));
 
-        ItemStack existing = host instanceof Pp2mpPatternMenuHost patternHost ? patternHost.getItemStack() : ItemStack.EMPTY;
-        MaterialOutputAttr config = existing.get(ComponentRegistry.MATERIAL_OUTPUT_CONFIG);
-        this.outputAttr = config == null ? MaterialOutputAttr.EMPTY : config;
-        Long existingBatchCount = existing.get(ComponentRegistry.PATTERN_BATCH_COUNT);
-        this.batchCount = existingBatchCount == null ? PatternBatchCount.DEFAULT : existingBatchCount;
-        this.realOutputMarker.setStack(0, existing.get(ComponentRegistry.REAL_OUTPUT_MARKER));
-        ItemStack vanillaPattern = Pp2mpPatternItem.toVanillaPattern(existing);
-        if (!vanillaPattern.isEmpty()) {
-            host.getLogic().getEncodedPatternInv().setItemDirect(0, vanillaPattern);
-        }
-        this.syncedOutputAttr = new OutputAttrSync(this.outputAttr);
+        this.batchCount = host.getBatchCount();
+        this.syncedOutputAttr = new OutputAttrSync(host.getOutputAttr());
     }
 
     @Override
     public void broadcastChanges() {
-        if (this.isServerSide()) {
+        if (this.isServerSide() && this.patternHost != null) {
             this.normalizeOutputModes();
-            if (this.outputAttr != null) {
-                this.syncedOutputAttr = new OutputAttrSync(this.outputAttr);
-            }
+            this.syncedOutputAttr = new OutputAttrSync(this.patternHost.getOutputAttr());
             this.maximumBatchCount = this.calcMaxBatchCount();
             this.batchCount = PatternBatchCount.validate(this.batchCount, this.maximumBatchCount).value();
+            this.patternHost.setBatchCount(this.batchCount);
         }
         super.broadcastChanges();
+    }
+
+    /* 关闭菜单时提交本轮未同步的草稿，不触发正式编写。 */
+    @Override
+    public void removed(@NonNull Player player) {
+        this.patternHost.saveDraft();
+        super.removed(player);
     }
 
     @Override
     public void onServerDataSync(@NonNull ShortSet updatedFields) {
         super.onServerDataSync(updatedFields);
         if (updatedFields.contains((short) 30012)) {
-            this.outputAttr = this.syncedOutputAttr.value();
+            this.patternHost.setOutputAttr(this.syncedOutputAttr.value());
+        }
+        if (updatedFields.contains((short) 30010)) {
+            this.patternHost.setBatchCount(this.batchCount);
         }
     }
 
@@ -110,23 +111,23 @@ public final class Pp2mpEncodingTermMenu extends PatternEncodingTermMenu {
     @Override
     public void onSlotChange(@NonNull Slot slot) {
         super.onSlotChange(slot);
-        if (this.isServerSide() && this.outputAttr != null) {
+        if (this.isServerSide() && this.patternHost != null) {
             int index = this.getSlots(SlotSemantics.PROCESSING_INPUTS).indexOf(slot);
-            if (index >= 0 && !this.supportsOutputMode(index, this.outputAttr.mode(index))) {
-                this.outputAttr = this.outputAttr.withMode(index, MaterialOutputMode.NORMAL);
+            if (index >= 0 && !this.supportsOutputMode(index, this.mode(index))) {
+                this.patternHost.setOutputAttr(this.patternHost.getOutputAttr().withMode(index, MaterialOutputMode.NORMAL));
             }
         }
     }
 
     /* 编码和同步均校验完整槽位，兼容直接更新库存及旧样板遗留的非法配置。 */
     private void normalizeOutputModes() {
-        if (this.outputAttr == null) {
+        if (this.patternHost == null) {
             return;
         }
         List<Slot> inputs = this.getSlots(SlotSemantics.PROCESSING_INPUTS);
         for (int slot = 0; slot < inputs.size(); slot++) {
-            if (!this.supportsOutputMode(slot, this.outputAttr.mode(slot))) {
-                this.outputAttr = this.outputAttr.withMode(slot, MaterialOutputMode.NORMAL);
+            if (!this.supportsOutputMode(slot, this.mode(slot))) {
+                this.patternHost.setOutputAttr(this.patternHost.getOutputAttr().withMode(slot, MaterialOutputMode.NORMAL));
             }
         }
     }
@@ -141,8 +142,9 @@ public final class Pp2mpEncodingTermMenu extends PatternEncodingTermMenu {
 
     /* 快捷加载新配方前清除旧材料配置与批次数量，并通过菜单动作同步服务端。 */
     public void resetRecipeConfiguration() {
-        this.outputAttr = MaterialOutputAttr.EMPTY;
+        this.patternHost.setOutputAttr(MaterialOutputAttr.EMPTY);
         this.batchCount = PatternBatchCount.DEFAULT;
+        this.patternHost.setBatchCount(this.batchCount);
         this.realOutputMarker.clear();
         if (this.isClientSide()) {
             this.sendClientAction(Pp2mpEncodingTermKeys.RESET_RECIPE_CONFIG);
@@ -163,13 +165,13 @@ public final class Pp2mpEncodingTermMenu extends PatternEncodingTermMenu {
     }
 
     public boolean hasFakeInputs() {
-        if (this.outputAttr == null || this.mode != EncodingMode.PROCESSING) {
+        if (this.patternHost == null || this.mode != EncodingMode.PROCESSING) {
             return false;
         }
-        List<Slot> inputs = this.getSlots(SlotSemantics.PROCESSING_INPUTS);
+        ConfigInventory inputs = this.patternHost.getLogic().getEncodedInputInv();
         for (int index = 0; index < inputs.size(); index++) {
-            if (inputs.get(index).hasItem()
-                    && this.outputAttr.mode(index) == MaterialOutputMode.FAKE_CRAFTING_CONVERTER) {
+            if (this.mode(index) == MaterialOutputMode.FAKE_CRAFTING_CONVERTER
+                    && inputs.getStack(index) != null) {
                 return true;
             }
         }
@@ -204,12 +206,10 @@ public final class Pp2mpEncodingTermMenu extends PatternEncodingTermMenu {
             return;
         }
 
-        if (!(this.getHost() instanceof Pp2mpPatternMenuHost host)) {
-            return;
-        }
+        Pp2mpPatternMenuHost host = this.patternHost;
         this.normalizeOutputModes();
-        List<GenericStack> inputs = Pp2mpEncodingTermMenu.stacks(host.getLogic().getEncodedInputInv());
-        List<GenericStack> outputs = Pp2mpEncodingTermMenu.stacks(host.getLogic().getEncodedOutputInv());
+        List<GenericStack> inputs = host.getLogic().getEncodedInputInv().toList();
+        List<GenericStack> outputs = host.getLogic().getEncodedOutputInv().toList();
         String error = this.validateEncoding(inputs, outputs);
         if (error != null) {
             this.showEncodingError(error);
@@ -224,7 +224,7 @@ public final class Pp2mpEncodingTermMenu extends PatternEncodingTermMenu {
         ItemStack result;
         try {
             ItemStack encoded = PatternDetailsHelper.encodeProcessingPattern(inputs, outputs);
-            result = Pp2mpPatternItem.encodePattern(encoded, this.outputAttr);
+            result = Pp2mpPatternItem.encodePattern(encoded, this.patternHost.getOutputAttr());
             GenericStack marker = this.hasFakeInputs() ? this.getRealOutputMarker() : null;
             if (marker != null) {
                 result.set(ComponentRegistry.REAL_OUTPUT_MARKER, marker);
@@ -263,25 +263,19 @@ public final class Pp2mpEncodingTermMenu extends PatternEncodingTermMenu {
                 hosted.remove(ComponentRegistry.REAL_OUTPUT_MARKER);
             }
             outputSlot.set(ItemStack.EMPTY);
+            host.discardDraft();
             return;
         }
 
         host.getItemStack().shrink(1);
         outputSlot.set(ItemStack.EMPTY);
+        host.saveDraft();
 
         ItemStack remainder = result.copy();
         this.getPlayer().getInventory().add(remainder);
         if (!remainder.isEmpty()) {
             this.getPlayer().drop(remainder, false);
         }
-    }
-
-    private static List<GenericStack> stacks(ConfigInventory inventory) {
-        List<GenericStack> stacks = new ArrayList<>(inventory.size());
-        for (int slot = 0; slot < inventory.size(); slot++) {
-            stacks.add(inventory.getStack(slot));
-        }
-        return stacks;
     }
 
     /* 不查询离线编码时不可用的转换器、机器或网络，仅校验样板本身。 */
@@ -320,7 +314,7 @@ public final class Pp2mpEncodingTermMenu extends PatternEncodingTermMenu {
     }
 
     public MaterialOutputMode mode(int slot) {
-        return this.outputAttr.mode(slot);
+        return this.patternHost.getOutputAttr().mode(slot);
     }
 
     public long getMaximumBatchCount() {
@@ -328,8 +322,9 @@ public final class Pp2mpEncodingTermMenu extends PatternEncodingTermMenu {
     }
 
     public void setBatchCount(long requested) {
-        PatternBatchCount.Validation validation = this.validateBatchCount(requested);
-        this.batchCount = validation.value();
+        this.maximumBatchCount = this.calcMaxBatchCount();
+        this.batchCount = PatternBatchCount.validate(requested, this.maximumBatchCount).value();
+        this.patternHost.setBatchCount(this.batchCount);
         if (this.isClientSide()) {
             this.sendClientAction(Pp2mpEncodingTermKeys.BATCH_COUNT, this.batchCount);
         }
@@ -339,8 +334,7 @@ public final class Pp2mpEncodingTermMenu extends PatternEncodingTermMenu {
         if (this.isClientSide() || requested == null || this.mode != EncodingMode.PROCESSING) {
             return;
         }
-        this.maximumBatchCount = this.calcMaxBatchCount();
-        this.batchCount = PatternBatchCount.validate(requested, this.maximumBatchCount).value();
+        this.setBatchCount(requested);
     }
 
     private PatternBatchCount.Validation validateBatchCount(long requested) {
@@ -349,11 +343,11 @@ public final class Pp2mpEncodingTermMenu extends PatternEncodingTermMenu {
 
     /* 直接读取编码库存数量，避免槽位显示栈转换和临时数组复制。 */
     private long calcMaxBatchCount() {
-        if (this.mode != EncodingMode.PROCESSING || !(this.getHost() instanceof IPatternTerminalMenuHost host)) {
+        if (this.mode != EncodingMode.PROCESSING || this.patternHost == null) {
             return PatternBatchCount.DEFAULT;
         }
-        ConfigInventory inputs = host.getLogic().getEncodedInputInv();
-        ConfigInventory outputs = host.getLogic().getEncodedOutputInv();
+        ConfigInventory inputs = this.patternHost.getLogic().getEncodedInputInv();
+        ConfigInventory outputs = this.patternHost.getLogic().getEncodedOutputInv();
         long[] amounts = new long[inputs.size() + outputs.size() + 1];
         for (int slot = 0; slot < inputs.size(); slot++) {
             amounts[slot] = inputs.getAmount(slot);
@@ -371,7 +365,7 @@ public final class Pp2mpEncodingTermMenu extends PatternEncodingTermMenu {
     public void setOutputMode(int slot, MaterialOutputMode mode) {
         Direction direction = mode == MaterialOutputMode.FAKE_CRAFTING_CONVERTER
                 ? null
-                : this.outputAttr.direction(slot);
+                : this.outputDirection(slot);
         this.setOutputAttr(slot, direction, mode);
     }
 
@@ -379,20 +373,23 @@ public final class Pp2mpEncodingTermMenu extends PatternEncodingTermMenu {
         if (this.mode(slot) == MaterialOutputMode.FAKE_CRAFTING_CONVERTER) {
             return;
         }
-        this.setOutputAttr(slot, direction, this.outputAttr.mode(slot));
+        this.setOutputAttr(slot, direction, this.mode(slot));
     }
 
     public @Nullable Direction outputDirection(int slot) {
-        return this.outputAttr.direction(slot);
+        return this.patternHost.getOutputAttr().direction(slot);
     }
 
+    /* 直接校验编码资源，避免从显示物品栈往返转换。 */
     public boolean supportsOutputMode(int slot, MaterialOutputMode mode) {
         if (mode == null || DirectionHelper.invalidSlot(slot)
                 || slot >= this.getSlots(SlotSemantics.PROCESSING_INPUTS).size()) {
             return false;
         }
-        GenericStack input = GenericStack.fromItemStack(
-                this.getSlots(SlotSemantics.PROCESSING_INPUTS).get(slot).getItem());
+        if (mode == MaterialOutputMode.NORMAL) {
+            return true;
+        }
+        GenericStack input = this.patternHost.getLogic().getEncodedInputInv().getStack(slot);
         return input == null ? mode != MaterialOutputMode.FAKE_CRAFTING_CONVERTER
                 : this.modeSupports(mode, input);
     }
@@ -402,7 +399,7 @@ public final class Pp2mpEncodingTermMenu extends PatternEncodingTermMenu {
             return;
         }
         Direction safeDirection = mode == MaterialOutputMode.FAKE_CRAFTING_CONVERTER ? null : direction;
-        this.outputAttr = this.outputAttr.withDirection(slot, safeDirection).withMode(slot, mode);
+        this.patternHost.setOutputAttr(this.patternHost.getOutputAttr().withDirection(slot, safeDirection).withMode(slot, mode));
         if (this.isClientSide()) {
             this.sendClientAction(Pp2mpEncodingTermKeys.PATTERN_OUTPUT_ATTR, new int[]{
                     slot,

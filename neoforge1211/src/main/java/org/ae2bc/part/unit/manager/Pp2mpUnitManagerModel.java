@@ -1,6 +1,5 @@
 package org.ae2bc.part.unit.manager;
 
-import appeng.api.ids.AEBlockIds;
 import appeng.api.parts.IPart;
 import appeng.api.parts.IPartModel;
 import appeng.api.parts.PartModels;
@@ -9,6 +8,7 @@ import appeng.blockentity.networking.CableBusBlockEntity;
 import appeng.client.render.cablebus.CubeBuilder;
 import appeng.client.render.cablebus.P2PTunnelFrequencyModelData;
 import appeng.core.AppEng;
+import appeng.core.definitions.AEBlocks;
 import appeng.parts.PartModel;
 import appeng.util.Platform;
 import com.google.common.cache.Cache;
@@ -16,6 +16,7 @@ import com.google.common.cache.CacheBuilder;
 import com.google.gson.JsonDeserializationContext;
 import com.google.gson.JsonObject;
 import net.minecraft.client.renderer.RenderType;
+import net.minecraft.client.renderer.block.BlockModelShaper;
 import net.minecraft.client.renderer.block.model.BakedQuad;
 import net.minecraft.client.renderer.block.model.ItemOverrides;
 import net.minecraft.client.renderer.texture.TextureAtlasSprite;
@@ -47,7 +48,6 @@ import org.jspecify.annotations.NonNull;
 
 import java.util.*;
 import java.util.function.Function;
-import java.util.stream.Collectors;
 
 public final class Pp2mpUnitManagerModel {
     public static final ResourceLocation BASE_MODEL = ResourceLocation.fromNamespaceAndPath(
@@ -72,39 +72,10 @@ public final class Pp2mpUnitManagerModel {
         PartModels.registerModels(MODEL.getModels());
     }
 
-    /**
-     * 修改模型烘焙结果。
-     */
+    /* 在客户端模型加载完成后装配管理器外观。 */
     @OnlyIn(Dist.CLIENT)
     public static void modifyBakingResult(ModelEvent.ModifyBakingResult event) {
-        // 获取需要组装的模型
-        List<ResourceLocation> locations = List.of(BASE_MODEL, GLASS_MODEL, FREQUENCY_MODEL);
-        Map<ResourceLocation, BakedModel> locationMap = event.getModels().entrySet().stream().filter(entry -> {
-            ModelResourceLocation location = entry.getKey();
-            return locations.contains(location.id())
-                    && ModelResourceLocation.STANDALONE_VARIANT.equals(location.getVariant());
-        }).collect(Collectors.toMap(entry -> entry.getKey().id(), Map.Entry::getValue));
-        BakedModel baseModel = locationMap.get(BASE_MODEL);
-        BakedModel glassModel = locationMap.get(GLASS_MODEL);
-        BakedModel frequencyModel = locationMap.get(FREQUENCY_MODEL);
-
-        if (baseModel == null || glassModel == null || frequencyModel == null) {
-            Ae2bcMod.LOGGER.error("Cannot find unit manager baked models");
-            return;
-        }
-
-        Map<BakedModel, BakedModel> wrappedModels = new IdentityHashMap<>();
-        for (Map.Entry<ModelResourceLocation, BakedModel> entry : event.getModels().entrySet()) {
-            if (!entry.getKey().id().equals(AEBlockIds.CABLE_BUS)) {
-                continue;
-            }
-
-            BakedModel wrappedModel = wrappedModels.computeIfAbsent(entry.getValue(), originalModel ->
-                    new Pp2mpUnitManagerModel.ManagerBakedModel(originalModel, baseModel, glassModel, frequencyModel)
-            );
-
-            entry.setValue(wrappedModel);
-        }
+        ManagerBakedModel.wrapCableBusModels(event.getModels());
     }
 
     /**
@@ -121,6 +92,33 @@ public final class Pp2mpUnitManagerModel {
         private final BakedModel frequencyModel;
         private final List<BakedQuad> baseQuads;
         private final List<BakedQuad> glassQuads;
+
+        /* 按模型标识装配管理器，兼容动态加载时不完整的模型遍历结果。 */
+        public static void wrapCableBusModels(Map<ModelResourceLocation, BakedModel> models) {
+            BakedModel baseModel = models.get(ModelResourceLocation.standalone(BASE_MODEL));
+            BakedModel glassModel = models.get(ModelResourceLocation.standalone(GLASS_MODEL));
+            BakedModel frequencyModel = models.get(ModelResourceLocation.standalone(FREQUENCY_MODEL));
+
+            if (baseModel == null || glassModel == null || frequencyModel == null) {
+                Ae2bcMod.LOGGER.error("Cannot find unit manager baked models");
+                return;
+            }
+
+            Map<BakedModel, BakedModel> wrappedModels = new IdentityHashMap<>();
+            for (BlockState state : AEBlocks.CABLE_BUS.block().getStateDefinition().getPossibleStates()) {
+                ModelResourceLocation location = BlockModelShaper.stateToModelLocation(state);
+                BakedModel originalModel = models.get(location);
+                if (originalModel == null) {
+                    Ae2bcMod.LOGGER.error("Cannot find cable bus baked model: {}", location);
+                    continue;
+                }
+
+                BakedModel wrappedModel = wrappedModels.computeIfAbsent(originalModel, model ->
+                        new ManagerBakedModel(model, baseModel, glassModel, frequencyModel)
+                );
+                models.put(location, wrappedModel);
+            }
+        }
 
         public ManagerBakedModel(
                 BakedModel originalModel, BakedModel baseModel,

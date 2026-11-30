@@ -61,9 +61,7 @@ public class Pp2mpPatternScreen extends PatternEncodingTermScreen<Pp2mpEncodingT
         Point encodePosition = this.getStyle().getWidget("encodePattern")
                 .resolve(new Rect2i(this.leftPos, this.topPos, this.imageWidth, this.imageHeight));
         for (GuiEventListener child : this.children()) {
-            if (child instanceof TabButton tabButton
-                    && tabButton.getX() >= this.leftPos + 170
-                    && tabButton.getX() < this.leftPos + 200) {
+            if (child instanceof TabButton tabButton && tabButton.getStyle() == TabButton.Style.HORIZONTAL) {
                 tabButton.visible = false;
             } else if (child instanceof ActionButton actionButton
                     && actionButton.getX() == encodePosition.getX()
@@ -105,18 +103,6 @@ public class Pp2mpPatternScreen extends PatternEncodingTermScreen<Pp2mpEncodingT
             int markerLeft = offsetX + markerSlot.x - 15;
             int markerTop = offsetY + markerSlot.y - 4;
             this.realOutputMarkerBackground.dest(markerLeft, markerTop).blit(graphics);
-        }
-    }
-
-    /* AE2 单独绘制任务数且不检查按钮可见性，仅在前景绘制期间隐藏该数字。 */
-    @Override
-    public void drawFG(GuiGraphics graphics, int offsetX, int offsetY, int mouseX, int mouseY) {
-        int activeCraftingJobs = this.menu.activeCraftingJobs;
-        this.menu.activeCraftingJobs = -1;
-        try {
-            super.drawFG(graphics, offsetX, offsetY, mouseX, mouseY);
-        } finally {
-            this.menu.activeCraftingJobs = activeCraftingJobs;
         }
     }
 

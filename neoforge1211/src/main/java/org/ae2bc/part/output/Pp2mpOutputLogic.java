@@ -58,7 +58,7 @@ public class Pp2mpOutputLogic extends Pp2mpTaskLogic {
 
     /* 只规划和模拟，不修改机器库存；接单后由持久化余量驱动真实发送。 */
     private Map<Direction, Map<AEKey, Long>> planExternalInputs(
-            IPatternDetails pattern, KeyCounter[] inputs, IActionSource source, UUID taskId,
+            IPatternDetails pattern, KeyCounter[] inputs, UUID taskId,
             @Nullable FakeCraftingConverterBlockEntity converter
     ) {
         if (!pattern.supportsPushInputsToExternalInventory()) {
@@ -99,13 +99,21 @@ public class Pp2mpOutputLogic extends Pp2mpTaskLogic {
                 planned.put(null, requested);
             }
         }
-        Pp2mpInsertPlan capacity = new Pp2mpInsertPlan();
+        return planned;
+    }
+
+    /* 容量和接口始终实时校验，模板只复用静态材料信息。 */
+    private boolean canInsertExternalInputs(Map<Direction, Map<AEKey, Long>> planned, IActionSource source) {
+        boolean precheck = this.data.getConfig().general().inputPrecheck();
+        Pp2mpInsertPlan capacity = precheck ? new Pp2mpInsertPlan() : null;
         for (Map.Entry<Direction, Map<AEKey, Long>> entry : planned.entrySet()) {
-            if (!this.targetFor(entry.getKey()).canInsertAll(entry.getValue(), source, capacity)) {
-                return Map.of();
+            Pp2mpSendTarget target = this.targetFor(entry.getKey());
+            if (capacity != null ? !target.canInsertAll(entry.getValue(), source, capacity)
+                    : target.findStorages(entry.getValue().keySet()).containsValue(null)) {
+                return false;
             }
         }
-        return planned;
+        return !planned.isEmpty();
     }
 
     /* 展开当前任务分片，不根据完整样板数量重新校验。 */
@@ -275,10 +283,25 @@ public class Pp2mpOutputLogic extends Pp2mpTaskLogic {
             IActionSource source,
             UUID taskId
     ) {
+        return this.acceptTask(pattern, inputs, null, source, taskId);
+    }
+
+    @Override
+    public boolean tryAcceptBatch(Pp2mpTaskPlan.InputTemplate template, IActionSource source, UUID taskId) {
+        return template.hasMaterialPlan()
+                ? this.acceptTask(template.pattern(), null, template, source, taskId)
+                : super.tryAcceptBatch(template, source, taskId);
+    }
+
+    /* 接单后才复制可变余量；拒单不会修改批次模板。 */
+    private boolean acceptTask(
+            IPatternDetails pattern, @Nullable KeyCounter[] inputs, @Nullable Pp2mpTaskPlan.InputTemplate template,
+            IActionSource source, UUID taskId
+    ) {
         if (this.hasAcceptedTask(taskId)) {
             return true;
         }
-        if (pattern == null || inputs == null || taskId == null
+        if (pattern == null || (inputs == null && template == null) || taskId == null
                 || !this.canAcceptTask()) {
             return false;
         }
@@ -297,12 +320,12 @@ public class Pp2mpOutputLogic extends Pp2mpTaskLogic {
         Direction ejectionDirection = outputSide.getOpposite();
         boolean accepted;
         if (this.craftingTarget.acceptsPlans()) {
-            KeyCounter[] machineInputs = inputs;
+            KeyCounter[] machineInputs = template == null ? Objects.requireNonNull(inputs) : template.offer();
             IPatternDetails machinePattern = pattern;
             if (MaterialOutputModeResolver.hasFakeInputs(pattern)) {
                 // 机器适配使用内部真实配方，不把独立标记写回对 AE2 声明的样板产物。
                 List<GenericStack> realInputs = new ArrayList<>();
-                this.flattenInputs(inputs, converter, taskId)
+                this.flattenInputs(machineInputs, converter, taskId)
                         .forEach((key, amount) -> realInputs.add(new GenericStack(key, amount)));
                 List<GenericStack> realOutputs = new ArrayList<>();
                 outputs.pending().forEach((key, amount) -> realOutputs.add(new GenericStack(key, amount)));
@@ -325,12 +348,13 @@ public class Pp2mpOutputLogic extends Pp2mpTaskLogic {
                     machinePattern, machineInputs, ejectionDirection
             );
         } else {
-            Map<Direction, Map<AEKey, Long>> planned = this.planExternalInputs(
-                    pattern, inputs, source, taskId, converter);
-            if (planned.isEmpty()) {
+            Map<Direction, Map<AEKey, Long>> planned = template == null ? this.planExternalInputs(
+                    pattern, Objects.requireNonNull(inputs), taskId, converter) : template.externalInputs();
+            if (!this.canInsertExternalInputs(planned, source)) {
                 return false;
             }
-            this.data.getPendingInputs().putAll(planned);
+            planned.forEach((direction, group) -> this.data.getPendingInputs()
+                    .put(direction, template == null ? group : new LinkedHashMap<>(group)));
             accepted = true;
         }
 

@@ -18,8 +18,14 @@ import org.ae2bc.part.unit.port.base.Pp2mpUnitOutputTypePortMenu;
 import java.util.Locale;
 
 public class Pp2mpUnitOutputTypeScreen extends Pp2mpFilterScreen<Pp2mpUnitOutputTypePortMenu> {
+    private static final ResourceLocation PRECHECK_ENABLED_ICON = ResourceLocation.fromNamespaceAndPath(
+            Ae2bcMod.MOD_ID, "textures/gui/btn/input_precheck_enabled.png");
+    private static final ResourceLocation PRECHECK_DISABLED_ICON = ResourceLocation.fromNamespaceAndPath(
+            Ae2bcMod.MOD_ID, "textures/gui/btn/input_precheck_disabled.png");
     private final OutputPortModeButton[] modeButtons = new OutputPortModeButton[4];
     private TextSwitch syncSwitch;
+    private final ScaledIconButton precheckButton;
+    private Boolean displayedPrecheck;
 
     public Pp2mpUnitOutputTypeScreen(Pp2mpUnitOutputTypePortMenu menu, Inventory playerInventory, Component title, ScreenStyle style) {
         super(menu, playerInventory, Component.translatable(
@@ -41,6 +47,9 @@ public class Pp2mpUnitOutputTypeScreen extends Pp2mpFilterScreen<Pp2mpUnitOutput
                 ResourceLocation.fromNamespaceAndPath(Ae2bcMod.MOD_ID, "textures/gui/btn/priority.png"),
                 0.8F, button -> PacketDistributor.sendToServer(SwitchGuisPacket.openSubMenu(PriorityMenu.TYPE))));
         priorityButton.setMessage(GuiText.Priority.text());
+        this.precheckButton = this.addToLeftToolbar(new ScaledIconButton(
+                PRECHECK_ENABLED_ICON, 0.8F, button -> this.menu.setInputPrecheck(!this.menu.isInputPrecheck())));
+        this.updatePrecheckButton();
 
         for (OutputPortMode mode : OutputPortMode.values()) {
             OutputPortModeButton button = new OutputPortModeButton(mode, this.menu::setOutputPortMode);
@@ -75,11 +84,24 @@ public class Pp2mpUnitOutputTypeScreen extends Pp2mpFilterScreen<Pp2mpUnitOutput
         }
     }
 
+    /* 工具栏展示实际本地值，同步开启时只读，不增加界面高度。 */
+    private void updatePrecheckButton() {
+        boolean enabled = this.menu.isInputPrecheck();
+        if (this.displayedPrecheck == null || this.displayedPrecheck != enabled) {
+            this.precheckButton.setCustomIcon(enabled ? PRECHECK_ENABLED_ICON : PRECHECK_DISABLED_ICON);
+            this.precheckButton.setMessage(Component.translatable(
+                    "gui.ae2_batchcraft.input_precheck." + (enabled ? "enabled" : "disabled")));
+            this.displayedPrecheck = enabled;
+        }
+        this.precheckButton.active = !this.menu.isSyncSwitch();
+    }
+
     @Override
     public void containerTick() {
         super.containerTick();
         this.updateSyncSwitch();
         this.updateModeButtons();
+        this.updatePrecheckButton();
     }
 
 }

@@ -41,6 +41,35 @@ class EndpointIdentityTest {
     }
 
     @Test
+    void cachedIdentityTracksReinstallationAndNeverLeaksIntoAnUnloadedHost() {
+        Pp2mpOutputPart part = EndpointIdentityTest.output(Level.OVERWORLD, Direction.NORTH);
+        String original = part.getLogic().getEndpointId();
+        Assertions.assertEquals("v2|output|minecraft:overworld|0|north", original);
+        Assertions.assertSame(original, part.getLogic().getEndpointId());
+
+        BlockPos position = new BlockPos(19, -4, 37);
+        EndpointIdentityTest.install(part, Level.OVERWORLD, Direction.NORTH, position);
+        Assertions.assertEquals("v2|output|minecraft:overworld|" + position.asLong() + "|north",
+                part.getLogic().getEndpointId());
+        EndpointIdentityTest.install(part, Level.NETHER, Direction.SOUTH, position);
+        Assertions.assertEquals("v2|output|minecraft:the_nether|" + position.asLong() + "|south",
+                part.getLogic().getEndpointId());
+
+        part.setPartHostInfo(Direction.SOUTH, Mockito.mock(IPartHost.class),
+                new ChestBlockEntity(position, Blocks.CHEST.defaultBlockState()));
+        Assertions.assertNull(part.getLogic().getEndpointId());
+        EndpointIdentityTest.install(part, Level.OVERWORLD, Direction.NORTH);
+        Assertions.assertEquals(original, part.getLogic().getEndpointId());
+
+        Pp2mpUnitManagerPart manager = new Pp2mpUnitManagerPart(
+                ItemRegistry.PP2MP_UNIT_MANAGERS.get(AEColor.WHITE).get());
+        EndpointIdentityTest.install(manager, Level.OVERWORLD, Direction.NORTH);
+        String center = manager.getLogic().getEndpointId();
+        EndpointIdentityTest.install(manager, Level.OVERWORLD, Direction.SOUTH);
+        Assertions.assertSame(center, manager.getLogic().getEndpointId());
+    }
+
+    @Test
     void absentDuplicateAndOldIdentitiesNeverGuessADeliveryTarget() {
         Pp2mpTaskEndpoint first = EndpointIdentityTest.output(Level.OVERWORLD, Direction.NORTH).getLogic();
         Pp2mpTaskEndpoint duplicate = EndpointIdentityTest.output(Level.OVERWORLD, Direction.NORTH).getLogic();
@@ -60,9 +89,13 @@ class EndpointIdentityTest {
     }
 
     private static void install(AEBasePart part, ResourceKey<Level> dimension, Direction side) {
+        EndpointIdentityTest.install(part, dimension, side, BlockPos.ZERO);
+    }
+
+    private static void install(AEBasePart part, ResourceKey<Level> dimension, Direction side, BlockPos position) {
         ServerLevel level = Mockito.mock(ServerLevel.class);
         Mockito.when(level.dimension()).thenReturn(dimension);
-        ChestBlockEntity host = new ChestBlockEntity(BlockPos.ZERO, Blocks.CHEST.defaultBlockState());
+        ChestBlockEntity host = new ChestBlockEntity(position, Blocks.CHEST.defaultBlockState());
         host.setLevel(level);
         part.setPartHostInfo(side, Mockito.mock(IPartHost.class), host);
     }

@@ -8,32 +8,105 @@ import appeng.api.stacks.KeyCounter;
 import appeng.core.definitions.AEItems;
 import appeng.crafting.pattern.AEProcessingPattern;
 import it.unimi.dsi.fastutil.objects.Object2LongMap;
+import net.minecraft.core.Direction;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.level.Level;
+import org.ae2bc.common.Utils;
+import org.ae2bc.core.dispatch.TaskSplitMode;
+import org.ae2bc.core.pattern.MaterialOutputMode;
 import org.ae2bc.registry.component.ComponentRegistry;
+import org.ae2bc.storage.PendingMaterial;
 
 import java.util.ArrayList;
+import java.util.Collections;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.NavigableMap;
+import java.util.TreeMap;
 
 /**
- * 接单时还原单批样板，资源数量始终来自此次实际交付。
+ * 接单时还原外部合并并按派发模式生成计划，资源数量始终来自此次实际交付。
  */
-public record Pp2mpTaskPlan(AEItemKey pattern, KeyCounter[] inputs, long totalUnits) {
+public record Pp2mpTaskPlan(IPatternDetails details, KeyCounter[] inputs, long totalUnits) {
+    public AEItemKey pattern() {
+        return this.details.getDefinition();
+    }
+
     /** 单批材料模板只编译一次，扣账不依赖外部机器是否修改传入计数器。 */
     public static final class InputTemplate {
+        private final IPatternDetails pattern;
         private final List<GenericStack> slots;
+        private final List<PendingMaterial> materials;
+        private final NavigableMap<Integer, MaterialOutputMode> emptySlots;
+        private final Map<Direction, Map<AEKey, Long>> externalInputs;
 
         public InputTemplate(IPatternDetails pattern) {
+            this.pattern = pattern;
             List<GenericStack> inputs = new ArrayList<>();
             for (IPatternDetails.IInput input : pattern.getInputs()) {
                 inputs.add(new GenericStack(input.getPossibleInputs()[0].what(), input.getMultiplier()));
             }
             this.slots = List.copyOf(inputs);
+            // 只有已知处理样板复用静态计划；假合成仍由每笔票据生成实际材料。
+            if ((pattern.getClass() != AEProcessingPattern.class && !(pattern instanceof Pp2mpPatternDetails))
+                    || MaterialOutputModeResolver.hasFakeInputs(pattern)) {
+                this.materials = List.of();
+                this.emptySlots = Collections.emptyNavigableMap();
+                this.externalInputs = Map.of();
+                return;
+            }
+            AEProcessingPattern processing = Pp2mpTaskPlan.processing(pattern);
+            List<Pp2mpPatternSlotMapper.SlotInput> mapped = Pp2mpPatternSlotMapper.map(processing, this.offer());
+            if (mapped == null) {
+                throw new IllegalArgumentException("Invalid compiled batch inputs");
+            }
+            MaterialOutputAttr config = MaterialOutputModeResolver.attr(pattern);
+            this.materials = mapped.stream()
+                    .filter(input -> config.mode(input.slot()) != MaterialOutputMode.FAKE_CRAFTING_CONVERTER)
+                    .map(input -> new PendingMaterial(input.stack(), config.mode(input.slot()), input.slot())).toList();
+            NavigableMap<Integer, MaterialOutputMode> empty = new TreeMap<>();
+            Pp2mpTaskPlan.collectEmptySlots(processing, config, empty);
+            this.emptySlots = Collections.unmodifiableNavigableMap(empty);
+            Map<Direction, Map<AEKey, Long>> external = new LinkedHashMap<>();
+            if (pattern instanceof Pp2mpPatternDetails && config.hasExplicitDirections()) {
+                for (Pp2mpPatternSlotMapper.SlotInput input : mapped) {
+                    external.computeIfAbsent(config.direction(input.slot()), ignored -> new LinkedHashMap<>())
+                            .merge(input.stack().what(), input.stack().amount(), Utils::saturatingAdd);
+                }
+            } else {
+                Map<AEKey, Long> requested = new LinkedHashMap<>();
+                for (GenericStack input : this.slots) {
+                    requested.merge(input.what(), input.amount(), Utils::saturatingAdd);
+                }
+                external.put(null, requested);
+            }
+            external.replaceAll((direction, group) -> Collections.unmodifiableMap(group));
+            // 默认方向使用 null；保留方向和材料的插入顺序。
+            this.externalInputs = Collections.unmodifiableMap(external);
         }
 
-        private void validate(KeyCounter[] remaining) {
+        public IPatternDetails pattern() {
+            return this.pattern;
+        }
+
+        public List<PendingMaterial> materials() {
+            return this.materials;
+        }
+
+        public NavigableMap<Integer, MaterialOutputMode> emptySlots() {
+            return this.emptySlots;
+        }
+
+        public Map<Direction, Map<AEKey, Long>> externalInputs() {
+            return this.externalInputs;
+        }
+
+        public boolean hasMaterialPlan() {
+            return !this.materials.isEmpty();
+        }
+
+        public void validate(KeyCounter[] remaining) {
             if (remaining.length != this.slots.size()) {
                 throw new IllegalArgumentException("Persisted input shape changed");
             }
@@ -47,6 +120,11 @@ public record Pp2mpTaskPlan(AEItemKey pattern, KeyCounter[] inputs, long totalUn
 
         public KeyCounter[] offer(KeyCounter[] remaining) {
             this.validate(remaining);
+            return this.offer();
+        }
+
+        /* 外部机器可以修改计数器，每次调用必须交付独立副本。 */
+        public KeyCounter[] offer() {
             KeyCounter[] offered = new KeyCounter[this.slots.size()];
             for (int slot = 0; slot < offered.length; slot++) {
                 GenericStack required = this.slots.get(slot);
@@ -62,6 +140,24 @@ public record Pp2mpTaskPlan(AEItemKey pattern, KeyCounter[] inputs, long totalUn
                 GenericStack required = this.slots.get(slot);
                 remaining[slot].remove(required.what(), required.amount());
                 remaining[slot].removeZeros();
+            }
+        }
+    }
+
+    /* 仅保留非末尾空槽的输出方式，供直接接单与批次模板共同使用。 */
+    public static void collectEmptySlots(
+            AEProcessingPattern pattern, MaterialOutputAttr config, NavigableMap<Integer, MaterialOutputMode> result
+    ) {
+        List<GenericStack> sparse = pattern.getSparseInputs();
+        int lastSlot = sparse.size() - 1;
+        while (lastSlot >= 0 && sparse.get(lastSlot) == null) {
+            lastSlot--;
+        }
+        for (int slot = 0; slot < lastSlot; slot++) {
+            if (sparse.get(slot) == null) {
+                MaterialOutputMode mode = config.mode(slot);
+                result.put(slot, mode == MaterialOutputMode.FAKE_CRAFTING_CONVERTER
+                        ? MaterialOutputMode.NORMAL : mode);
             }
         }
     }
@@ -88,9 +184,40 @@ public record Pp2mpTaskPlan(AEItemKey pattern, KeyCounter[] inputs, long totalUn
         throw new IllegalArgumentException("Unsupported processing pattern semantics");
     }
 
-    /* 校验线性倍率后生成单批样板，拒绝非整除、语义改变和数量溢出。 */
+    /* 普通单份任务不构造计划；已知处理样板的包装器或额外实收材料需校验。 */
+    public static boolean requiresPlanning(IPatternDetails execution, KeyCounter[] received) {
+        if (execution.getClass() != AEProcessingPattern.class && !(execution instanceof Pp2mpPatternDetails)) {
+            AEItemKey definition = execution.getDefinition();
+            return definition != null && (definition.getItem() instanceof Pp2mpPatternItem
+                    || definition.getItem() == AEItems.PROCESSING_PATTERN.asItem());
+        }
+        IPatternDetails.IInput[] inputs = execution.getInputs();
+        if (received.length != inputs.length) {
+            return true;
+        }
+        for (int slot = 0; slot < inputs.length; slot++) {
+            GenericStack[] variants = inputs[slot].getPossibleInputs();
+            KeyCounter counter = received[slot];
+            if (variants.length != 1 || counter == null || counter.size() != 1
+                    || counter.get(variants[0].what())
+                    != Math.multiplyExact(variants[0].amount(), inputs[slot].getMultiplier())) {
+                return true;
+            }
+        }
+        return false;
+    }
+
     public static Pp2mpTaskPlan resolve(IPatternDetails execution, KeyCounter[] received, Level level) {
-        IPatternDetails original = Pp2mpTaskPlan.restore(execution.getDefinition(), level);
+        return Pp2mpTaskPlan.resolve(execution, received, level, TaskSplitMode.BATCH);
+    }
+
+    /* 外部合并始终还原；只有批次分发才继续拆分样板内部批次。 */
+    public static Pp2mpTaskPlan resolve(
+            IPatternDetails execution, KeyCounter[] received, Level level, TaskSplitMode splitMode
+    ) {
+        IPatternDetails original = execution.getClass() == AEProcessingPattern.class
+                || execution instanceof Pp2mpPatternDetails
+                ? execution : Pp2mpTaskPlan.restore(execution.getDefinition(), level);
         AEProcessingPattern processing = Pp2mpTaskPlan.processing(original);
         IPatternDetails.IInput[] baseInputs = original.getInputs();
         IPatternDetails.IInput[] executionInputs = execution.getInputs();
@@ -173,10 +300,12 @@ public record Pp2mpTaskPlan(AEItemKey pattern, KeyCounter[] inputs, long totalUn
                 throw new IllegalArgumentException("Execution changed the supplied resources");
             }
         }
-        long batches = Pp2mpTaskBatch.configuredBatchCount(original);
+        long batches = splitMode == TaskSplitMode.BATCH ? Pp2mpTaskBatch.configuredBatchCount(original) : 1;
         long units = Math.multiplyExact(receivedCopies, batches);
-        AEItemKey definition = Pp2mpTaskPlan.singleDefinition(original);
-        IPatternDetails normalized = Pp2mpTaskPlan.restore(definition, level);
+        AEItemKey definition = splitMode == TaskSplitMode.BATCH
+                ? Pp2mpTaskPlan.singleDefinition(original) : original.getDefinition();
+        IPatternDetails normalized = splitMode == TaskSplitMode.BATCH
+                ? Pp2mpTaskPlan.restore(definition, level) : original;
         if (!Pp2mpTaskBatch.hasValidPrimaryOutput(normalized)) {
             throw new IllegalArgumentException("Invalid fake crafting primary output");
         }
@@ -188,7 +317,7 @@ public record Pp2mpTaskPlan(AEItemKey pattern, KeyCounter[] inputs, long totalUn
             pools[slot] = new KeyCounter();
             pools[slot].add(key, held.get(key));
         }
-        return new Pp2mpTaskPlan(definition, pools, units);
+        return new Pp2mpTaskPlan(normalized, pools, units);
     }
 
     public static AEItemKey singleDefinition(IPatternDetails original) {

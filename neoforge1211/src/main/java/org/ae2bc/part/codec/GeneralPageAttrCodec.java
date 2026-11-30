@@ -12,12 +12,14 @@ public class GeneralPageAttrCodec {
     private static final String CONFIG_GENERAL_EXTRACTION_INTERVAL = "GeneralExtractionInterval";
     private static final String CONFIG_GENERAL_EXTRACTION_QUANTITY = "GeneralExtractionQuantity";
     private static final String BLOCKING = "Blocking";
+    private static final String INPUT_PRECHECK = "InputPrecheck";
 
     public static void write(CompoundTag data, GeneralPageConfig config) {
         data.putInt(CONFIG_GENERAL_RETURN_MODE, config.returnMode().id);
         data.putShort(CONFIG_GENERAL_EXTRACTION_INTERVAL, config.extractionParam().getInterval());
         data.putInt(CONFIG_GENERAL_EXTRACTION_QUANTITY, config.extractionParam().getQuantity());
         data.putBoolean(GeneralPageAttrCodec.BLOCKING, config.blocking());
+        data.putBoolean(GeneralPageAttrCodec.INPUT_PRECHECK, config.inputPrecheck());
     }
 
     public static CompoundTag read(CompoundTag data) {
@@ -31,6 +33,12 @@ public class GeneralPageAttrCodec {
 
     public static boolean blocking(CompoundTag data) {
         return !data.contains(GeneralPageAttrCodec.BLOCKING) || data.getBoolean(GeneralPageAttrCodec.BLOCKING);
+    }
+
+    /* 旧存档未配置时保留接单预检。 */
+    public static boolean inputPrecheck(CompoundTag data) {
+        return !data.contains(GeneralPageAttrCodec.INPUT_PRECHECK)
+                || data.getBoolean(GeneralPageAttrCodec.INPUT_PRECHECK);
     }
 
     /* 缺失字段使用输入端默认值，不覆盖已保存的参数。 */

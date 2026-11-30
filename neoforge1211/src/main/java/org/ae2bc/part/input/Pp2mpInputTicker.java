@@ -19,8 +19,9 @@ public final class Pp2mpInputTicker implements IGridTickable {
     @Override
     public TickingRequest getTickingRequest(IGridNode node) {
         this.part.getLogic().resetTickWake();
+        this.part.getLogic().resetBatchScan();
         return new TickingRequest(
-                TickRates.Interface.getMin(), TickRates.Interface.getMax(), false, TickRates.Interface.getMin());
+                1, Math.max(1, TickRates.Interface.getMax()), false, 1);
     }
 
     @Override
@@ -28,9 +29,11 @@ public final class Pp2mpInputTicker implements IGridTickable {
         this.part.getLogic().resetTickWake();
         boolean recovered = this.part.getLogic().drainInputRecovery();
         if (!this.part.getData().hasBatchTask() && this.part.getData().getInputRecovery().isEmpty()) {
+            this.part.getLogic().resetBatchScan();
             return TickRateModulation.SLEEP;
         }
-        return (this.part.getLogic().dispatchBatchTask() || recovered)
+        return (this.part.getLogic().dispatchBatchTask() || recovered
+                || this.part.getLogic().needsFastBatchTick())
                 ? TickRateModulation.URGENT
                 : TickRateModulation.SLOWER;
     }

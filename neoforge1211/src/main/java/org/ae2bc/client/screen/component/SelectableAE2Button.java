@@ -33,10 +33,11 @@ public class SelectableAE2Button extends ScrollingAE2Button {
 
         graphics.setColor(1.0F, 1.0F, 1.0F, 1.0F);
 
+        /* 同步只读时保留当前选项的文字亮度，不改变禁用背景和点击限制。 */
         if (!this.active) {
             this.renderButtonText(
                     graphics, minecraft.font, 2,
-                    0x413F54 | Mth.ceil(this.alpha * 255.0F) << 24, -1
+                    (this.selected ? 0xF2F2F2 : 0x413F54) | Mth.ceil(this.alpha * 255.0F) << 24, -1
             );
         } else if (highlighted) {
             this.renderButtonText(

@@ -16,30 +16,34 @@ public class OutputConfig {
     /* 默认配置 */
     public static final OutputConfig DEFAULT = new OutputConfig(InputConfig.DEFAULT);
 
-    OutputConfig(ReturnMode returnMode, boolean productExtraction, ProductExtractionParam extractionParam, boolean blocking) {
-        this.general = new GeneralPageConfig(returnMode, extractionParam, blocking);
+    OutputConfig(
+            ReturnMode returnMode, boolean productExtraction, ProductExtractionParam extractionParam,
+            boolean blocking, boolean inputPrecheck
+    ) {
+        this.general = new GeneralPageConfig(returnMode, extractionParam, blocking, inputPrecheck);
         this.output = new OutputPageConfig(productExtraction);
     }
 
     public OutputConfig(InputConfig config) {
         this(
                 config.general().returnMode(),
-                config.output().productExtraction(), config.general().extractionParam(), config.general().blocking()
+                config.output().productExtraction(), config.general().extractionParam(),
+                config.general().blocking(), config.general().inputPrecheck()
         );
     }
 
     public OutputConfig(GeneralPageConfig general, OutputPageConfig output) {
         this(
                 general.returnMode(),
-                output.productExtraction(), general.extractionParam(), general.blocking()
+                output.productExtraction(), general.extractionParam(), general.blocking(), general.inputPrecheck()
         );
     }
 
     public static OutputConfig restore(
             ReturnMode returnMode,
             boolean productExtraction,
-            ProductExtractionParam extractionParam, boolean blocking
+            ProductExtractionParam extractionParam, boolean blocking, boolean inputPrecheck
     ) {
-        return new OutputConfig(returnMode, productExtraction, extractionParam, blocking);
+        return new OutputConfig(returnMode, productExtraction, extractionParam, blocking, inputPrecheck);
     }
 }

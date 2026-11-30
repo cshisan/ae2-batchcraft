@@ -24,6 +24,13 @@ public class Pp2mpUnitOutputTypePortMenu extends Pp2mpUnitIoTypePortMenu {
         super(menuType, id, playerInventory, part);
         this.part = part;
 
+        this.registerClientAction(Pp2mpUnitPortKeys.INPUT_PRECHECK, Boolean.class, value -> {
+            if (this.isServerSide() && value != null && !this.part.getData().isSyncEnabled()
+                    && value != this.part.getData().isInputPrecheck()) {
+                this.part.getData().update(() -> this.part.getData().setInputPrecheck(value));
+                this.part.wakeManager();
+            }
+        });
         this.registerClientAction(Pp2mpUnitPortKeys.OUTPUT_PORT_MODE, Integer.class, value -> {
             if (this.isServerSide() && value != null && !this.part.getData().isSyncEnabled()
                     && value >= 0 && value <= OutputPortMode.SAME_TYPE.id) {
@@ -60,6 +67,14 @@ public class Pp2mpUnitOutputTypePortMenu extends Pp2mpUnitIoTypePortMenu {
 
     public void setOutputPortMode(OutputPortMode mode) {
         this.sendClientAction(Pp2mpUnitPortKeys.OUTPUT_PORT_MODE, mode.id);
+    }
+
+    public boolean isInputPrecheck() {
+        return this.part.getData().isInputPrecheck();
+    }
+
+    public void setInputPrecheck(boolean enabled) {
+        this.sendClientAction(Pp2mpUnitPortKeys.INPUT_PRECHECK, enabled);
     }
 
 }

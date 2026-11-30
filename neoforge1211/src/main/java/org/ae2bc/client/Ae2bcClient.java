@@ -15,6 +15,7 @@ import org.ae2bc.client.screen.page.*;
 import org.ae2bc.client.screen.page.adapter.InputPageAttrAdapter;
 import org.ae2bc.client.screen.page.adapter.OutputPageAttrAdapter;
 import org.ae2bc.client.screen.page.adapter.UnitPageAttrAdapter;
+import org.ae2bc.integration.invtweaks.InventoryTweaksIntegration;
 import org.ae2bc.part.Pp2mpPartModels;
 import org.ae2bc.fake_crafting_converter.FakeCraftingConverterMenu;
 import org.ae2bc.fake_crafting_converter.FakeCraftingConverterModel;
@@ -47,6 +48,8 @@ public final class Ae2bcClient {
         eventBus.addListener(Pp2mpUnitManagerModel::registerGeometryLoaders);
         eventBus.addListener(Pp2mpUnitManagerModel::modifyBakingResult);
         eventBus.addListener(Pp2mpUnitPortPartModel::registerGeometryLoaders);
+
+        eventBus.addListener(InventoryTweaksIntegration::register);
 
         NeoForge.EVENT_BUS.addListener(ComponentPlacerItem::handleScroll);
         NeoForge.EVENT_BUS.addListener(ComponentPlacerSelectionRender::render);

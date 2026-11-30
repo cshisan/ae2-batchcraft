@@ -1,8 +1,8 @@
 package org.ae2bc.client.screen.page;
 
-import appeng.client.gui.widgets.AE2Button;
 import net.minecraft.network.chat.Component;
 import org.ae2bc.client.screen.component.FeatureComponent;
+import org.ae2bc.client.screen.component.SelectableAE2Button;
 import org.ae2bc.client.screen.page.access.OutputAttrAccess;
 import org.ae2bc.client.screen.page.access.SyncAttrAccess;
 import org.ae2bc.core.part.OutputPageConfig;
@@ -11,8 +11,8 @@ import org.ae2bc.core.screen.Route;
 public final class Pp2mpOutputPage extends AbstractPp2mpPage {
     private final SyncAttrAccess syncAccess;
     private final OutputAttrAccess outputAccess;
-    private AE2Button enabledButton;
-    private AE2Button disabledButton;
+    private SelectableAE2Button enabledButton;
+    private SelectableAE2Button disabledButton;
 
     public Pp2mpOutputPage(SyncAttrAccess syncAccess, OutputAttrAccess outputAccess) {
         super(Route.OUTPUT, 82, new FeatureComponent(
@@ -28,12 +28,12 @@ public final class Pp2mpOutputPage extends AbstractPp2mpPage {
     public void init(Pp2mpPageContext context) {
         super.init(context);
         if (this.enabledButton == null) {
-            this.enabledButton = this.addButton(
+            this.enabledButton = this.addSelectableButton(
                     "output_extraction_enabled",
                     Component.translatable("gui.ae2_batchcraft.enabled"),
                     () -> this.switchProductExtraction(true)
             );
-            this.disabledButton = this.addButton(
+            this.disabledButton = this.addSelectableButton(
                     "output_extraction_disabled",
                     Component.translatable("gui.ae2_batchcraft.disabled"),
                     () -> this.switchProductExtraction(false)
@@ -54,6 +54,8 @@ public final class Pp2mpOutputPage extends AbstractPp2mpPage {
         OutputPageConfig output = this.outputAccess.output();
         this.enabledButton.active = !synced && !output.productExtraction();
         this.disabledButton.active = !synced && output.productExtraction();
+        this.enabledButton.setSelected(synced && output.productExtraction());
+        this.disabledButton.setSelected(synced && !output.productExtraction());
     }
 
     @Override

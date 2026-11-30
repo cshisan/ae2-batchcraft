@@ -163,6 +163,7 @@ class ConfigDefaultsTest {
                 ConfigDefaultsTest.assertConfigs(
                         expected, clientInput.getConfig(), clientOutput.getConfig(), clientManager.getConfig());
                 Assertions.assertEquals(expected.unit().outputPortMode(), clientPort.getOutputPortMode());
+                Assertions.assertEquals(expected.general().inputPrecheck(), clientPort.isInputPrecheck());
                 Assertions.assertTrue(clientOutput.isConfigSyncSwitch());
                 Assertions.assertTrue(clientManager.isSyncEnabled());
                 Assertions.assertTrue(clientPort.isSyncEnabled());
@@ -208,6 +209,7 @@ class ConfigDefaultsTest {
         ConfigDefaultsTest.assertConfigs(
                 expected, this.input.getConfig(), this.output.getConfig(), this.manager.getConfig());
         Assertions.assertEquals(expected.unit().outputPortMode(), this.port.getOutputPortMode());
+        Assertions.assertEquals(expected.general().inputPrecheck(), this.port.isInputPrecheck());
     }
 
     private void assertSync(boolean expected) {
@@ -220,6 +222,7 @@ class ConfigDefaultsTest {
         for (GeneralPageConfig general : new GeneralPageConfig[]{input.general(), output.general(), manager.general()}) {
             Assertions.assertEquals(expected.general().returnMode(), general.returnMode());
             Assertions.assertEquals(expected.general().blocking(), general.blocking());
+            Assertions.assertEquals(expected.general().inputPrecheck(), general.inputPrecheck());
             Assertions.assertEquals(expected.general().extractionParam().getInterval(), general.extractionParam().getInterval());
             Assertions.assertEquals(expected.general().extractionParam().getQuantity(), general.extractionParam().getQuantity());
         }
@@ -243,6 +246,7 @@ class ConfigDefaultsTest {
         return InputConfig.builder(InputConfig.DEFAULT)
                 .returnMode(ReturnMode.STRICT_IGNORE_NBT)
                 .blocking(false)
+                .inputPrecheck(false)
                 .productExtraction(true)
                 .productExtractionInterval((short) 1)
                 .productExtractionQuantity(4096)

@@ -8,4 +8,5 @@ public interface Pp2mpUnitPortKeys {
     String UNIT_PORT_SYNCED_ENABLED = "UnitPortSyncedEnabled";
     String PRIORITY = "Priority";
     String OUTPUT_PORT_MODE = "OutputPortMode";
+    String INPUT_PRECHECK = "InputPrecheck";
 }

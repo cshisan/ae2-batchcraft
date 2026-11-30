@@ -254,7 +254,8 @@ class ConfigBindingTest {
         private Pp2mpInputPart input(boolean blocking, OutputPortMode mode) {
             Pp2mpInputPart part = Mockito.mock(Pp2mpInputPart.class);
             Pp2mpInputData data = new Pp2mpInputData(() -> { }, () -> { });
-            data.update(InputConfig.builder(InputConfig.DEFAULT).blocking(blocking).outputPortMode(mode).build());
+            data.update(InputConfig.builder(InputConfig.DEFAULT).blocking(blocking).inputPrecheck(blocking)
+                    .outputPortMode(mode).build());
             Mockito.when(part.getData()).thenReturn(data);
             Mockito.when(part.getFrequency()).thenReturn((short) 1);
             return part;
@@ -270,6 +271,7 @@ class ConfigBindingTest {
             Assertions.assertEquals(new OutputConfig(config), this.output.getData().getConfig());
             Assertions.assertEquals(new UnitConfig(config), this.manager.getData().getConfig());
             Assertions.assertEquals(config.unit().outputPortMode(), this.transfer.getData().getOutputPortMode());
+            Assertions.assertEquals(config.general().inputPrecheck(), this.transfer.getData().isInputPrecheck());
         }
     }
 

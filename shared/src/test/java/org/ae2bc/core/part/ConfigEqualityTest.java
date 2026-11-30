@@ -32,6 +32,7 @@ class ConfigEqualityTest {
         List<InputConfig> changed = Arrays.asList(
                 InputConfig.builder(base).returnMode(ReturnMode.STRICT_IGNORE_NBT).build(),
                 InputConfig.builder(base).blocking(!base.general().blocking()).build(),
+                InputConfig.builder(base).inputPrecheck(false).build(),
                 InputConfig.builder(base).productExtraction(!base.output().productExtraction()).build(),
                 InputConfig.builder(base).productExtractionInterval((short) 7).build(),
                 InputConfig.builder(base).productExtractionQuantity(4097).build(),

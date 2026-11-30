@@ -19,9 +19,9 @@ public class UnitConfig {
     UnitConfig(
             ReturnMode returnMode, boolean breakPickup,
             OutputPortMode outputPortMode, RedstonePortParam redstonePortParam,
-            ProductExtractionParam extractionParam, boolean blocking
+            ProductExtractionParam extractionParam, boolean blocking, boolean inputPrecheck
     ) {
-        this.general = new GeneralPageConfig(returnMode, extractionParam, blocking);
+        this.general = new GeneralPageConfig(returnMode, extractionParam, blocking, inputPrecheck);
         this.unit = new UnitPageConfig(breakPickup, outputPortMode, redstonePortParam);
     }
 
@@ -29,7 +29,8 @@ public class UnitConfig {
         this(
                 config.general().returnMode(), config.unit().breakPickup(),
                 config.unit().outputPortMode(),
-                config.unit().redstonePortParam(), config.general().extractionParam(), config.general().blocking()
+                config.unit().redstonePortParam(), config.general().extractionParam(),
+                config.general().blocking(), config.general().inputPrecheck()
         );
     }
 
@@ -37,19 +38,19 @@ public class UnitConfig {
         this(
                 general.returnMode(), unit.breakPickup(),
                 unit.outputPortMode(),
-                unit.redstonePortParam(), general.extractionParam(), general.blocking()
+                unit.redstonePortParam(), general.extractionParam(), general.blocking(), general.inputPrecheck()
         );
     }
 
     public static UnitConfig restore(
             ReturnMode returnMode, boolean breakPickup,
             OutputPortMode outputPortMode, RedstonePortParam redstonePortParam,
-            ProductExtractionParam productExtractionParam, boolean blocking
+            ProductExtractionParam productExtractionParam, boolean blocking, boolean inputPrecheck
     ) {
         return new UnitConfig(
                 returnMode, breakPickup,
                 outputPortMode,
-                redstonePortParam, productExtractionParam, blocking
+                redstonePortParam, productExtractionParam, blocking, inputPrecheck
         );
     }
 }

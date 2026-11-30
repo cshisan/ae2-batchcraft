@@ -3,9 +3,9 @@ package org.ae2bc.client.screen.page;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.gui.Font;
 import net.minecraft.client.gui.GuiGraphics;
-import net.minecraft.client.gui.components.AbstractWidget;
 import net.minecraft.network.chat.Component;
 import org.ae2bc.client.screen.component.FeatureComponent;
+import org.ae2bc.client.screen.component.SelectableAE2Button;
 import org.ae2bc.client.screen.component.ValidatedIntegerField;
 import org.ae2bc.client.screen.page.access.SyncAttrAccess;
 import org.ae2bc.client.screen.page.access.UnitAttrAccess;
@@ -22,7 +22,7 @@ public final class Pp2mpUnitRedstonePage extends AbstractPp2mpPage {
     private static final int HEIGHT = 150;
     private final UnitAttrAccess unitAccess;
     private final SyncAttrAccess syncAccess;
-    private final AbstractWidget[] modeButtons = new AbstractWidget[3];
+    private final SelectableAE2Button[] modeButtons = new SelectableAE2Button[3];
     private ValidatedIntegerField strengthInput;
     private ValidatedIntegerField pulseWidthInput;
     private ValidatedIntegerField pulsePeriodInput;
@@ -72,19 +72,19 @@ public final class Pp2mpUnitRedstonePage extends AbstractPp2mpPage {
     public void init(Pp2mpPageContext context) {
         super.init(context);
         if (this.modeButtons[0] == null) {
-            this.modeButtons[0] = this.addButton(
+            this.modeButtons[0] = this.addSelectableButton(
                     "unit_redstone_single",
                     Component.translatable("gui.ae2_batchcraft.page.unit.redstone.redstone_mode.single_trigger.button"),
                     Component.translatable("gui.ae2_batchcraft.page.unit.redstone.redstone_mode.single_trigger"),
                     () -> this.switchRedstoneMode(RedstoneMode.ONCE)
             );
-            this.modeButtons[1] = this.addButton(
+            this.modeButtons[1] = this.addSelectableButton(
                     "unit_redstone_periodic",
                     Component.translatable("gui.ae2_batchcraft.page.unit.redstone.redstone_mode.periodic_pulse.button"),
                     Component.translatable("gui.ae2_batchcraft.page.unit.redstone.redstone_mode.periodic_pulse"),
                     () -> this.switchRedstoneMode(RedstoneMode.PULSE)
             );
-            this.modeButtons[2] = this.addButton(
+            this.modeButtons[2] = this.addSelectableButton(
                     "unit_redstone_continuous",
                     Component.translatable("gui.ae2_batchcraft.page.unit.redstone.redstone_mode.continuous.button"),
                     Component.translatable("gui.ae2_batchcraft.page.unit.redstone.redstone_mode.continuous"),
@@ -146,6 +146,9 @@ public final class Pp2mpUnitRedstonePage extends AbstractPp2mpPage {
                 && !RedstoneMode.PULSE.equals(unitConfig.redstonePortParam().getMode());
         this.modeButtons[2].active = !synced
                 && !RedstoneMode.CONTINUOUS.equals(unitConfig.redstonePortParam().getMode());
+        this.modeButtons[0].setSelected(synced && RedstoneMode.ONCE.equals(unitConfig.redstonePortParam().getMode()));
+        this.modeButtons[1].setSelected(synced && RedstoneMode.PULSE.equals(unitConfig.redstonePortParam().getMode()));
+        this.modeButtons[2].setSelected(synced && RedstoneMode.CONTINUOUS.equals(unitConfig.redstonePortParam().getMode()));
 
         RedstonePortParam redstonePortParam = unitConfig.redstonePortParam();
         this.strengthInput.active = !synced;

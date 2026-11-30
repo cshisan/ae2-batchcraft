@@ -84,7 +84,7 @@ public abstract class Pp2mpUnitOutputTypePortPart extends Pp2mpUnitIoTypePortPar
     }
 
     /* 接单模拟和实际投递共用绑定、类型及过滤检查。 */
-    protected final boolean canOutput(Pp2mpUnitManagerPart manager, GenericStack stack, MaterialOutputMode form) {
+    public final boolean canOutput(Pp2mpUnitManagerPart manager, GenericStack stack, MaterialOutputMode form) {
         boolean bound = this.isBoundTo(manager);
         if (!bound || stack == null || stack.amount() <= 0) {
             return false;

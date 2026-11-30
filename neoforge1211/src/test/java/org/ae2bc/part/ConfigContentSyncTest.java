@@ -52,7 +52,8 @@ class ConfigContentSyncTest {
 
     @Test
     void disablingSyncRetainsOverwrittenValuesAcrossSavingAndReenablingReplacesThem() {
-        InputConfig first = InputConfig.builder(InputConfig.DEFAULT).blocking(false).productExtractionQuantity(4096).build();
+        InputConfig first = InputConfig.builder(InputConfig.DEFAULT).blocking(false).inputPrecheck(false)
+                .productExtractionQuantity(4096).build();
         this.output.apply(first);
         this.manager.apply(first);
         this.output.setConfigSyncSwitch(false);
@@ -94,6 +95,7 @@ class ConfigContentSyncTest {
         this.manager.readFromNBT(old, this.registries);
         InputConfig expected = this.input.getConfig();
         Assertions.assertFalse(expected.general().blocking());
+        Assertions.assertTrue(expected.general().inputPrecheck());
         Assertions.assertEquals(4096, expected.general().extractionParam().getQuantity());
         Assertions.assertEquals(1, expected.general().extractionParam().getInterval());
         Assertions.assertTrue(expected.output().productExtraction());
@@ -121,7 +123,7 @@ class ConfigContentSyncTest {
         this.output.getInputRecovery().put(stone, 3L);
         Pp2mpPortAssignment assignment = new Pp2mpPortAssignment(OutputPortMode.SINGLE);
         this.manager.getPortAssignments().put("port", assignment);
-        InputConfig next = InputConfig.builder(InputConfig.DEFAULT).blocking(false)
+        InputConfig next = InputConfig.builder(InputConfig.DEFAULT).blocking(false).inputPrecheck(false)
                 .outputPortMode(OutputPortMode.SAME_TYPE).build();
         this.output.apply(next);
         this.manager.apply(next);
