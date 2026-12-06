@@ -6,6 +6,7 @@
   "terminalStyle": {
     "slotsPerRow": 1,
     "sortable": false,
+    "supportsAutoCrafting": false,
     "header": {
       "texture": "guis/pattern.png",
       "srcRect": [
