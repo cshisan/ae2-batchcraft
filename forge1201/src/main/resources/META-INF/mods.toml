@@ -1,0 +1,48 @@
+modLoader = "javafml"
+loaderVersion = "[47,)"
+license = "GNU GPL 3.0"
+
+[[mods]]
+modId = "ae2_batchcraft"
+version = "${file.jarVersion}"
+displayName = "AE2 BatchCraft"
+authors = "cshisan"
+description = '''AE2 BatchCraft'''
+
+[[dependencies.ae2_batchcraft]]
+modId = "minecraft"
+mandatory = true
+versionRange = "[1.20.1,1.20.2)"
+ordering = "NONE"
+side = "BOTH"
+
+[[dependencies.ae2_batchcraft]]
+modId = "forge"
+mandatory = true
+versionRange = "[47.4.0,)"
+ordering = "NONE"
+side = "BOTH"
+
+[[dependencies.ae2_batchcraft]]
+modId = "ae2"
+mandatory = true
+versionRange = "[15.4.9,16.0.0)"
+ordering = "AFTER"
+side = "BOTH"
+
+[[dependencies.ae2_batchcraft]]
+modId = "guideme"
+mandatory = false
+versionRange = "[20.1.13,20.1.14)"
+ordering = "AFTER"
+side = "CLIENT"
+
+[[dependencies.ae2_batchcraft]]
+modId = "jade"
+mandatory = false
+versionRange = "[11.13.2+forge]"
+ordering = "AFTER"
+side = "CLIENT"
+
+[[mixins]]
+config = "ae2_batchcraft.mixins.json"

@@ -5,7 +5,8 @@ plugins {
 
 def buildModulePaths = [
         project_module_shared,
-        project_module_neoforge1211
+        project_module_neoforge1211,
+        project_module_forge1201
 ]
 
 tasks.register('buildAll') {
@@ -24,24 +25,16 @@ subprojects {
     repositories {
         mavenCentral()
         if (project.name != project_module_shared) {
-            repositories {
-                exclusiveContent {
-                    forRepository {
-                        maven { url = 'https://maven.blamejared.com/' }
-                    }
-                    filter { includeGroup 'mezz.jei' }
-                }
-                exclusiveContent {
-                    forRepository {
-                        maven { url = 'https://modmaven.dev/' }
-                    }
-                    filter { includeGroup 'appeng' }
-                }
-            }
+            maven { url = 'https://maven.blamejared.com/' }
+            maven { url = 'https://modmaven.dev/' }
         }
     }
 
     plugins.withId('java') {
+        tasks.withType(JavaCompile).configureEach {
+            options.encoding = 'UTF-8'
+        }
+
         dependencies {
             add('compileOnly', 'org.jspecify:jspecify:1.0.0')
             add('compileOnly', 'org.projectlombok:lombok:1.18.30')

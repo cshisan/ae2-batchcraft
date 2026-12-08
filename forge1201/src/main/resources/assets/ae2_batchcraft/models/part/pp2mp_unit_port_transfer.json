@@ -1,0 +1,7 @@
+{
+  "parent": "ae2_batchcraft:part/p2p/modern/base",
+  "textures": {
+    "type": "ae2_batchcraft:part/pp2mp_unit_port_transfer"
+  },
+  "loader": "ae2_batchcraft:pp2mp_unit_port"
+}

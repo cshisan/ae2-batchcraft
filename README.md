@@ -2,7 +2,7 @@
 
 **Share processing patterns across a parallel production line.**
 
-Minecraft **1.21.1** · **NeoForge** · **Applied Energistics 2** · Project version **2.0.2**
+Minecraft **1.21.1 NeoForge / 1.20.1 Forge** · **Applied Energistics 2** · Project version **2.0.2**
 
 **English** | [简体中文](README_zh-CN.md)
 
@@ -149,7 +149,8 @@ unit ID, and task information to **Jade** where applicable.
 
 ## Requirements and Installation
 
-This source tree targets **Minecraft 1.21.1 on NeoForge**. It does not contain Forge or other Minecraft-version modules.
+The main implementation targets **Minecraft 1.21.1 on NeoForge**. The `forge1201` module ports the same behavior to
+**Minecraft 1.20.1 on Forge**, retaining the newer interface layout and button assets.
 
 | Component | Version configured in this project | Requirement |
 |---|---|---|
@@ -159,6 +160,20 @@ This source tree targets **Minecraft 1.21.1 on NeoForge**. It does not contain F
 | Java | `21` | Required for the game and Gradle |
 | GuideMe | `21.1.16` | Optional client guide; metadata accepts `21.1.16+` |
 | JEI | `19.27.0.335` | Optional recipe-viewer integration |
+
+The Forge module aligns with [ATM9 1.1.1](https://www.curseforge.com/minecraft/modpacks/all-the-mods-9/files/7097953):
+
+| Component | Forge 1.20.1 version |
+|---|---|
+| Forge | `47.4.0` |
+| Applied Energistics 2 | `15.4.9` |
+| JEI | `15.20.0.116` (optional) |
+| Jade | `11.13.2` (optional; artifact version `11.13.2+forge`) |
+| GuideMe | `20.1.13` (required by AE2) |
+| Java | `17` for the game; use JDK 21 to run the repository's Gradle Wrapper |
+
+These are separate platform builds. Their items, resource handling, saved state and menus follow the 1.21.1 behavior,
+using Forge capabilities and NBT on 1.20.1. Moving worlds or item NBT between Minecraft versions is not supported.
 
 The versions above come from the current build configuration, not a claim that every accepted dependency version
 has been tested. Install the mod, AE2, and their required dependencies on both the client and server.
@@ -171,25 +186,36 @@ The `shared` module targets Java 8; Gradle is configured to provision the requir
 The first build needs network access to download dependencies.
 
 ```powershell
-# Windows PowerShell: build both modules and run their tests
+# Windows PowerShell: build all modules and run their tests
 .\gradlew.bat buildAll
 
 # Run unit tests only
-.\gradlew.bat :shared:test :neoforge1211:test
+.\gradlew.bat :shared:test :neoforge1211:test :forge1201:test
 
 # Launch the development client
 .\gradlew.bat :neoforge1211:runClient
+.\gradlew.bat :forge1201:runClient
 ```
+
+For IntelliJ IDEA, reload the Gradle project, then run `forge1201 > Tasks > ForgeGradle runs > genIntellijRuns` from the Gradle
+panel to generate `forge1201 runClient` and `forge1201 runServer` in the run configuration selector. Both use the Forge
+module's Java 17 SDK and prepare the required resources and mappings before launch. Generate these configurations with
+the same Gradle user home that IDEA uses. From a terminal, pass `--gradle-user-home` with that directory if it differs
+from the default; mixing cached JAR paths can load Forge modules twice. Regenerate after changing run settings or the
+Gradle user home.
 
 On Linux or macOS, use `./gradlew` instead of `.\gradlew.bat`.
 
-The mod JAR is written to `neoforge1211/build/libs/ae2-batchcraft-1.21.1-2.0.2-neoforge.jar`.
-It includes the shared code; the `shared` module's JAR is not a separate mod to install.
+The JARs are written to `neoforge1211/build/libs/ae2-batchcraft-1.21.1-2.0.2-neoforge.jar` and
+`forge1201/build/libs/ae2-batchcraft-1.20.1-2.0.2-forge.jar`. Each includes the shared code; install the JAR for your loader.
+Forge tests start a development client to initialize registries and model resources, so they need a graphical session.
+Their JUnit report is in `forge1201/build/test-results/forgeTests/summary.txt`.
 
 | Directory | Contents |
 |---|---|
 | `shared/` | Platform-independent Java 8 code |
 | `neoforge1211/` | Minecraft 1.21.1 NeoForge implementation, resources, guides, and tests |
+| `forge1201/` | Minecraft 1.20.1 Forge implementation, resources, guides, and client-backed regression tests |
 
 ## License
 

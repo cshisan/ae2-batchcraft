@@ -1,0 +1,323 @@
+package org.ae2bc.part.general.provider_filter;
+
+import appeng.api.stacks.AEKey;
+import appeng.api.stacks.GenericStack;
+import appeng.helpers.InventoryAction;
+import appeng.menu.AEBaseMenu;
+import appeng.menu.MenuOpener;
+import appeng.menu.SlotSemantics;
+import appeng.menu.locator.MenuLocators;
+import appeng.menu.slot.FakeSlot;
+import appeng.menu.slot.RestrictedInputSlot;
+import appeng.util.ConfigInventory;
+import appeng.util.ConfigMenuInventory;
+import com.google.gson.JsonElement;
+import com.mojang.serialization.JsonOps;
+import lombok.Getter;
+import net.minecraft.network.chat.Component;
+import net.minecraft.resources.ResourceLocation;
+import net.minecraft.server.level.ServerPlayer;
+import net.minecraft.world.entity.player.Inventory;
+import net.minecraft.world.entity.player.Player;
+import net.minecraft.world.inventory.ClickType;
+import net.minecraft.world.inventory.MenuType;
+import net.minecraft.world.inventory.Slot;
+import net.minecraft.world.item.ItemStack;
+import org.ae2bc.Ae2bcMod;
+import org.ae2bc.common.menu.Ae2bcMenuTypeBuilder;
+import org.ae2bc.common.network.Ae2bcNetwork;
+import org.ae2bc.common.utils.ItemStackData;
+import org.ae2bc.core.screen.Route;
+import org.jspecify.annotations.NonNull;
+import org.jspecify.annotations.Nullable;
+
+import java.util.Objects;
+import java.util.function.Consumer;
+
+public final class Pp2mpProviderFilterMenu extends AEBaseMenu {
+    public static final MenuType<Pp2mpProviderFilterMenu> TYPE = Ae2bcMenuTypeBuilder
+            .create(Pp2mpProviderFilterMenu::new, Pp2mpProviderFilterHost.class)
+            .withMenuTitle(host -> host.getProviderFilterPart().getPartItem().asItem().getDescription())
+            .buildUnregistered(new ResourceLocation(Ae2bcMod.MOD_ID, "pp2mp_provider_filter"));
+    private static final String SET_LIMIT = "SetProviderLimit";
+    private static final String SET_SYNC = "SetProviderSync";
+    private static final String BACK = "BackToProviderParent";
+
+    private final Pp2mpProviderFilterHost host;
+    private final @Nullable Consumer<Boolean> syncSetter;
+    private final ConfigInventory displayedMarkers = ConfigInventory.configTypes(Pp2mpProviderFilterData.SLOT_COUNT, null);
+    private final long[] displayedLimits = new long[Pp2mpProviderFilterData.SLOT_COUNT];
+    private boolean synced;
+    private boolean whitelist = true;
+    private @Nullable Pp2mpProviderFilterPacket lastSnapshot;
+    private @Getter boolean initialized;
+    private @Getter int binding;
+
+    /* 所有宿主共用一个菜单类型，只向可编辑的本地配置写入。 */
+    public Pp2mpProviderFilterMenu(int id, Inventory inventory, Pp2mpProviderFilterHost host) {
+        super(Pp2mpProviderFilterMenu.TYPE, id, inventory, host.getProviderFilterPart());
+        this.host = host;
+        this.syncSetter = host.getProviderFilterSyncSetter();
+        this.synced = host.isProviderFilterSynced();
+        ConfigMenuInventory markers = new ConfigMenuInventory(this.displayedMarkers) {
+            @Override
+            public void setItemDirect(int slot, @NonNull ItemStack stack) {
+                if (Pp2mpProviderFilterMenu.this.isServerSide()) {
+                    if (!Pp2mpProviderFilterMenu.this.isEditable()) {
+                        return;
+                    }
+                    Pp2mpProviderFilterData local = Pp2mpProviderFilterMenu.this.host.getProviderFilter();
+                    local.setMarker(slot, this.convertToSuitableStack(stack));
+                }
+                super.setItemDirect(slot, stack);
+            }
+        };
+        for (int slot = 0; slot < Pp2mpProviderFilterData.SLOT_COUNT; slot++) {
+            this.addSlot(new FakeSlot(markers, slot) {
+                @Override
+                public boolean canSetFilterTo(ItemStack stack) {
+                    return Pp2mpProviderFilterMenu.this.isEditable() && super.canSetFilterTo(stack);
+                }
+
+                /* 客户端槽位更新不经过玩家编辑权限校验，保证同步模式仍能刷新标记。 */
+                @Override
+                public void set(ItemStack stack) {
+                    if (Pp2mpProviderFilterMenu.this.isClientSide()) {
+                        this.initialize(stack);
+                    } else {
+                        super.set(stack);
+                    }
+                }
+
+            }, SlotSemantics.CONFIG);
+        }
+        this.setupUpgrades(this.host.getProviderFilter().upgrades());
+        this.updateUpgradeAccess();
+        this.createPlayerInventorySlots(inventory);
+        this.registerClientAction(SET_LIMIT, LimitChange.class, this::applyLimit);
+        this.registerClientAction(SET_SYNC, Boolean.class, value -> {
+            if (this.isServerSide() && value != null && this.hasSyncSwitch() && this.syncSetter != null) {
+                this.syncSetter.accept(value);
+                this.broadcastChanges();
+            }
+        });
+        this.registerClientAction(BACK, () -> {
+            MenuType<?> parentMenu = this.host.getProviderFilterParentMenu();
+            if (this.isServerSide() && parentMenu != null) {
+                MenuOpener.returnTo(parentMenu, this.getPlayer(), MenuLocators.forPart(this.host.getProviderFilterPart()));
+            }
+        });
+    }
+
+    public Component getHostTitle() {
+        return this.host.getProviderFilterPart().getPartItem().asItem().getDescription();
+    }
+
+    public @Nullable Route getParentRoute() {
+        return this.host.getProviderFilterParentRoute();
+    }
+
+    public boolean hasParent() {
+        return this.host.getProviderFilterParentMenu() != null;
+    }
+
+    /* 过滤子页不能改变主页面的同步状态。 */
+    public boolean hasSyncSwitch() {
+        return !this.hasParent() && this.syncSetter != null;
+    }
+
+    public boolean isSynced() {
+        return this.isClientSide() ? this.synced : this.host.isProviderFilterSynced();
+    }
+
+    public void setSynced(boolean value) {
+        if (this.initialized && this.hasSyncSwitch()) {
+            this.sendClientAction(SET_SYNC, value);
+        }
+    }
+
+    public boolean isEditable() {
+        return this.initialized && !this.isSynced();
+    }
+
+    public boolean isWhitelist() {
+        return this.isClientSide() ? this.whitelist : this.host.getEffectiveProviderFilter().isWhitelist();
+    }
+
+    public long getLimit(int slot) {
+        return slot >= 0 && slot < this.displayedLimits.length ? this.displayedLimits[slot] : 0;
+    }
+
+    public AEKey getMarkerKey(int slot) {
+        return slot >= 0 && slot < this.displayedMarkers.size() ? this.displayedMarkers.getKey(slot) : null;
+    }
+
+    /* 使用 AEKey 编码完整资源身份，避免原始注册 ID 丢失数据组件或其他类型信息。 */
+    public void setLimit(int slot, AEKey expectedKey, long expectedAmount, long amount, int expectedBinding) {
+        if (this.isServerSide() || !this.isEditable() || !this.isWhitelist()) {
+            return;
+        }
+        if (this.binding == expectedBinding && this.getLimit(slot) == expectedAmount
+                && Objects.equals(this.getMarkerKey(slot), expectedKey)) {
+            ItemStackData.KEY_CODEC.encodeStart(JsonOps.INSTANCE, expectedKey
+            ).result().ifPresent(
+                    key -> this.sendClientAction(
+                            SET_LIMIT, new LimitChange(slot, Math.max(0, amount), expectedAmount, expectedBinding, key)
+                    )
+            );
+        }
+    }
+
+    /* 提交时比较当前资源、旧数量和绑定；无关槽变化不阻止编辑，允许值恢复后的提交。 */
+    private void applyLimit(@Nullable LimitChange change) {
+        if (!this.isServerSide() || !this.isEditable() || change == null
+                || change.slot() < 0 || change.slot() >= Pp2mpProviderFilterData.SLOT_COUNT
+                || change.amount() < 0 || change.key() == null || change.key().isJsonNull()
+                || this.getPlayer().containerMenu != this || !this.stillValid(this.getPlayer())
+                || change.binding() != this.host.getProviderFilterBinding()) {
+            return;
+        }
+        Pp2mpProviderFilterData local = this.host.getEffectiveProviderFilter();
+        AEKey currentKey = local.markers().getKey(change.slot());
+        if (!local.isWhitelist() || currentKey == null
+                || local.limit(change.slot()) != change.expectedAmount()
+                || change.amount() > 999999L * currentKey.getAmountPerOperation()) {
+            this.broadcastChanges();
+            return;
+        }
+        AEKey expectedKey = ItemStackData.KEY_CODEC.parse(JsonOps.INSTANCE, change.key()).result().orElse(null);
+        if (currentKey.equals(expectedKey)) {
+            local.setLimit(change.slot(), change.amount());
+        }
+        this.broadcastChanges();
+    }
+
+    public void returnToParent() {
+        this.sendClientAction(BACK);
+    }
+
+    /* 仅业务值、绑定或权限变化时发送，不引入自定义版本计数。 */
+    private @Nullable Pp2mpProviderFilterPacket prepareSync(boolean force) {
+        if (this.isClientSide()) {
+            return null;
+        }
+        Pp2mpProviderFilterData source = this.host.getEffectiveProviderFilter();
+        this.updateUpgradeAccess();
+        boolean synced = this.host.isProviderFilterSynced();
+        Pp2mpProviderFilterPacket packet = new Pp2mpProviderFilterPacket(
+                this.containerId, this.host.getProviderFilterBinding(), synced, source.snapshot()
+        );
+        if (!force && packet.equals(this.lastSnapshot)) {
+            return null;
+        }
+        this.displaySnapshot(packet);
+        this.lastSnapshot = packet;
+        return packet;
+    }
+
+    private void displaySnapshot(Pp2mpProviderFilterPacket packet) {
+        for (int slot = 0; slot < Pp2mpProviderFilterData.SLOT_COUNT; slot++) {
+            Pp2mpProviderFilterConfig.Entry entry = packet.config().entries().get(slot);
+            if (!Objects.equals(this.displayedMarkers.getKey(slot), entry.key())) {
+                this.displayedMarkers.setStack(slot, entry.key() == null ? null : new GenericStack(entry.key(), 0));
+            }
+            this.displayedLimits[slot] = entry.amount();
+        }
+    }
+
+    @Override
+    public void broadcastChanges() {
+        Pp2mpProviderFilterPacket packet = this.prepareSync(false);
+        super.broadcastChanges();
+        if (this.initialized && packet != null) {
+            Ae2bcNetwork.sendToPlayer(this.getPlayer(), packet);
+        }
+    }
+
+    /* 完整槽位数据先发送，随后发送状态；初始化期间的 broadcastChanges 不提前发包。 */
+    @Override
+    public void sendAllDataToRemote() {
+        Pp2mpProviderFilterPacket packet = this.prepareSync(true);
+        super.sendAllDataToRemote();
+        if (packet != null) {
+            Ae2bcNetwork.sendToPlayer(this.getPlayer(), packet);
+            this.initialized = true;
+            this.updateUpgradeAccess();
+        }
+    }
+
+    /* 同连接内有序处理菜单状态，仅接受当前窗口的数据。 */
+    public void receive(Pp2mpProviderFilterPacket packet) {
+        if (!this.isClientSide() || packet.containerId() != this.containerId) {
+            return;
+        }
+        this.synced = packet.synced();
+        this.binding = packet.binding();
+        this.whitelist = packet.config().whitelist();
+        this.displaySnapshot(packet);
+        this.initialized = true;
+        this.updateUpgradeAccess();
+    }
+
+    private boolean isFilterSlot(int slot) {
+        return slot >= 0 && slot < this.slots.size()
+                && (this.getSlotSemantic(this.slots.get(slot)) == SlotSemantics.CONFIG
+                || this.getSlotSemantic(this.slots.get(slot)) == SlotSemantics.UPGRADE);
+    }
+
+    /* 保持卡槽可见，但同步时禁止包括双击收集在内的取放操作。 */
+    private void updateUpgradeAccess() {
+        for (Slot slot : this.getSlots(SlotSemantics.UPGRADE)) {
+            if (slot instanceof RestrictedInputSlot upgradeSlot) {
+                upgradeSlot.setAllowEdit(this.isEditable());
+            }
+        }
+    }
+
+    /* 同时阻断原版点击、AE2 操作和 JEI 标记包，防止绕过同步只读状态。 */
+    @Override
+    public void clicked(int slot, int button, ClickType type, Player player) {
+        this.updateUpgradeAccess();
+        if (!this.isEditable() && this.isFilterSlot(slot)) {
+            return;
+        }
+        super.clicked(slot, button, type, player);
+    }
+
+    @Override
+    public void doAction(ServerPlayer player, InventoryAction action, int slot, long id) {
+        this.updateUpgradeAccess();
+        if (!this.isEditable() && this.isFilterSlot(slot)) {
+            return;
+        }
+        super.doAction(player, action, slot, id);
+    }
+
+    @Override
+    public void setFilter(int slot, ItemStack item) {
+        if (this.isEditable()) {
+            super.setFilter(slot, item);
+        }
+    }
+
+    @Override
+    public @NonNull ItemStack quickMoveStack(Player player, int slot) {
+        return this.isEditable() ? super.quickMoveStack(player, slot) : ItemStack.EMPTY;
+    }
+
+    @Override
+    public boolean isValidForSlot(Slot slot, ItemStack stack) {
+        return (this.isEditable() || !this.isFilterSlot(slot.index)) && super.isValidForSlot(slot, stack);
+    }
+
+    @Override
+    public void swapSlotContents(int first, int second) {
+        if (this.isEditable() || (!this.isFilterSlot(first) && !this.isFilterSlot(second))) {
+            super.swapSlotContents(first, second);
+        }
+    }
+
+    private record LimitChange(int slot, long amount, long expectedAmount, int binding, JsonElement key) {
+    }
+
+}

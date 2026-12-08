@@ -1,0 +1,40 @@
+{
+  "sources": [
+    {
+      "type": "single",
+      "resource": "ae2_batchcraft:modern/part/p2p_tunnel_front"
+    },
+    {
+      "type": "single",
+      "resource": "ae2_batchcraft:modern/part/p2p_tunnel_sides"
+    },
+    {
+      "type": "single",
+      "resource": "ae2_batchcraft:modern/part/p2p_tunnel_back"
+    },
+    {
+      "type": "single",
+      "resource": "ae2_batchcraft:modern/part/p2p_tunnel_back2"
+    },
+    {
+      "type": "single",
+      "resource": "ae2_batchcraft:modern/part/monitor_sides_status_off"
+    },
+    {
+      "type": "single",
+      "resource": "ae2_batchcraft:modern/part/monitor_sides_status_on"
+    },
+    {
+      "type": "single",
+      "resource": "ae2_batchcraft:modern/part/monitor_sides_status_has_channel"
+    },
+    {
+      "type": "single",
+      "resource": "ae2_batchcraft:modern/part/pattern_provider"
+    },
+    {
+      "type": "single",
+      "resource": "ae2_batchcraft:modern/block/pattern_provider_alternate_arrow"
+    }
+  ]
+}

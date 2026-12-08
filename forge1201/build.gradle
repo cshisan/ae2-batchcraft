@@ -1,0 +1,171 @@
+import net.minecraftforge.srgutils.IMappingFile
+
+buildscript {
+    repositories {
+        mavenLocal()
+        mavenCentral()
+        maven {
+            url = 'https://files.minecraftforge.net/maven'
+            metadataSources {
+                mavenPom()
+                artifact()
+                ignoreGradleMetadataRedirection()
+            }
+        }
+    }
+    dependencies {
+        classpath 'net.minecraftforge.gradle:ForgeGradle:6.0.54'
+    }
+}
+
+plugins {
+    id 'java'
+    id 'idea'
+}
+
+apply plugin: 'net.minecraftforge.gradle'
+
+version = mod_version
+group = project_group
+
+base.archivesName = "ae2-batchcraft-${minecraft_version}"
+java.toolchain.languageVersion = JavaLanguageVersion.of(java_version as int)
+
+evaluationDependsOn(project_module_shared)
+
+repositories {
+    maven { url = 'https://modmaven.dev/' }
+    maven { url = 'https://api.modrinth.com/maven' }
+}
+
+dependencies {
+    minecraft "net.minecraftforge:forge:${minecraft_version}-${forge_version}"
+    implementation project(project_module_shared)
+    implementation fg.deobf("appeng:appliedenergistics2-forge:${ae2_version}")
+    implementation fg.deobf("maven.modrinth:guideme:${guideme_version_id}")
+    runtimeOnly fg.deobf("maven.modrinth:jade:${jade_version}")
+    compileOnly fg.deobf("mezz.jei:jei-${minecraft_version}-common-api:${jei_version}")
+    compileOnly fg.deobf("mezz.jei:jei-${minecraft_version}-forge-api:${jei_version}")
+    compileOnly fg.deobf("mezz.jei:jei-${minecraft_version}-forge:${jei_version}")
+    runtimeOnly fg.deobf("mezz.jei:jei-${minecraft_version}-forge:${jei_version}")
+    testCompileOnly fg.deobf("mezz.jei:jei-${minecraft_version}-forge:${jei_version}")
+    testCompileOnly 'org.jspecify:jspecify:1.0.0'
+    compileOnly 'org.spongepowered:mixin:0.8.5'
+    annotationProcessor 'org.spongepowered:mixin:0.8.5:processor'
+    testImplementation 'org.mockito:mockito-core:5.14.2'
+    testImplementation 'org.junit.jupiter:junit-jupiter-engine:5.11.4'
+    testImplementation 'org.junit.platform:junit-platform-launcher:1.11.4'
+    testImplementation 'org.junit.platform:junit-platform-reporting:1.11.4'
+}
+
+minecraft {
+    mappings channel: 'official', version: minecraft_version
+    copyIdeResources = true
+    enableIdeaPrepareRuns = true
+    generateRunFolders = true
+
+    runs {
+        configureEach {
+            ideaModule "${rootProject.name}.${project.name}.main"
+            property 'mixin.env.remapRefMap', 'true'
+            property 'mixin.env.refMapRemappingFile', project.file('build/createSrgToMcp/output.srg').absolutePath
+            args '--mixin', 'ae2_batchcraft.mixins.json'
+        }
+
+        client {
+            workingDirectory project.file('run')
+            property 'forge.logging.console.level', 'debug'
+            mods {
+                ae2_batchcraft {
+                    source sourceSets.main
+                    source project(':shared').sourceSets.main
+                }
+            }
+        }
+
+        server {
+            workingDirectory project.file('run')
+            property 'forge.logging.console.level', 'debug'
+            args '--nogui'
+            mods {
+                ae2_batchcraft {
+                    source sourceSets.main
+                    source project(':shared').sourceSets.main
+                }
+            }
+        }
+
+        forgeTests {
+            parent runs.client
+            workingDirectory project.file('build/test-run')
+            property 'ae2bc.test.results', project.file('build/test-results/forgeTests').absolutePath
+            mods {
+                ae2_batchcraft {
+                    source sourceSets.main
+                    source project(':shared').sourceSets.main
+                    source sourceSets.test
+                }
+            }
+        }
+
+        serverSmoke {
+            parent runs.server
+            workingDirectory project.file('build/server-smoke')
+        }
+    }
+}
+
+tasks.matching { it.name == 'prepareRuns' }.configureEach {
+    dependsOn 'createSrgToMcp'
+}
+
+tasks.matching { it.name == 'runForgeTests' }.configureEach {
+    dependsOn 'testClasses'
+    minecraftArtifacts.from(configurations.testRuntimeClasspath - configurations.runtimeClasspath)
+}
+
+// Forge 注册表和客户端模型需要完整加载后才能执行平台回归。
+tasks.named('test', Test) {
+    dependsOn 'runForgeTests'
+    enabled = false
+}
+
+tasks.withType(JavaCompile).configureEach {
+    options.compilerArgs.add '-Xlint:deprecation'
+}
+
+def mixinMappings = layout.buildDirectory.file('createMixinMappings/output.srg')
+tasks.register('createMixinMappings') {
+    dependsOn 'createMcpToSrg'
+    inputs.file layout.buildDirectory.file('createMcpToSrg/output.tsrg')
+    outputs.file mixinMappings
+    doLast {
+        IMappingFile.load(inputs.files.singleFile).write(mixinMappings.get().asFile.toPath(), IMappingFile.Format.SRG, false)
+    }
+}
+
+tasks.named('compileJava', JavaCompile) {
+    dependsOn 'createMixinMappings'
+    options.compilerArgs.addAll([
+            "-AreobfSrgFile=${mixinMappings.get().asFile}",
+            "-AoutRefMapFile=${layout.buildDirectory.file('classes/java/main/ae2_batchcraft.refmap.json').get().asFile}",
+            '-AdefaultObfuscationEnv=searge'
+    ])
+}
+
+tasks.named('jar', Jar) {
+    finalizedBy 'reobfJar'
+    from project(':shared').sourceSets.main.output
+    archiveClassifier.set(mod_loader)
+    manifest {
+        attributes([
+                'Specification-Title'   : mod_name,
+                'Specification-Vendor'  : project_name,
+                'Specification-Version' : '1',
+                'Implementation-Title'  : project.name,
+                'Implementation-Version': project.version,
+                'Implementation-Vendor' : project_name,
+                'MixinConfigs'          : 'ae2_batchcraft.mixins.json'
+        ])
+    }
+}

@@ -9,6 +9,10 @@ public class Utils {
         return Math.max(min, Math.min(max, value));
     }
 
+    public static long clamp(long value, long min, long max) {
+        return Math.max(min, Math.min(max, value));
+    }
+
     public static long saturatingAdd(long left, long right) {
         if (right > 0 && left > Long.MAX_VALUE - right) {
             return Long.MAX_VALUE;

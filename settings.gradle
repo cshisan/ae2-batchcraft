@@ -14,3 +14,4 @@ plugins {
 rootProject.name = project_name
 include project_module_shared
 include project_module_neoforge1211
+include project_module_forge1201

@@ -1,0 +1,38 @@
+{
+  "required": true,
+  "minVersion": "0.8",
+  "package": "org.ae2bc.mixin",
+  "compatibilityLevel": "JAVA_17",
+  "refmap": "ae2_batchcraft.refmap.json",
+  "mixins": [
+    "P2PTunnelAttunementMixin",
+    "PatternProviderLogicAccessor",
+    "PatternProviderLogicMixin",
+    "PatternProviderReturnInventoryMixin"
+  ],
+  "client": [
+    "AEBaseScreenAccessor",
+    "GuiButtonMixin",
+    "GuiCheckboxMixin",
+    "GuiIconButtonMixin",
+    "GuiIconMixin",
+    "GuiNumberEntryMixin",
+    "GuiProcessingPanelMixin",
+    "GuiScreenMixin",
+    "GuiScrollbarMixin",
+    "GuiStyleMixin",
+    "GuiTabButtonMixin",
+    "GuiTextureMixin",
+    "GuiToolbarMixin",
+    "GuiUpgradesPanelMixin",
+    "InventoryTweaksMixin",
+    "JeiModSearchMixin",
+    "ModSearchPredicateMixin",
+    "PartModelColorMixin",
+    "PriorityScreenMixin",
+    "QuadLightingMixin"
+  ],
+  "injectors": {
+    "defaultRequire": 1
+  }
+}

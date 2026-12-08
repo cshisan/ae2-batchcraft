@@ -2,7 +2,7 @@
 
 **让一套处理样板服务整条并行产线。**
 
-Minecraft **1.21.1** · **NeoForge** · **Applied Energistics 2** · 项目版本 **2.0.2**
+Minecraft **1.21.1 / 1.20.1** · **NeoForge / Forge** · **Applied Energistics 2** · 项目版本 **2.0.2**
 
 [English](README.md) | **简体中文**
 
@@ -129,7 +129,8 @@ PP2MP 样板用于处理配方。
 
 ## 运行环境与安装
 
-当前源码面向 **Minecraft 1.21.1 NeoForge**，未包含 Forge 或其他 Minecraft 版本模块。
+主维护实现为 **Minecraft 1.21.1 NeoForge**；`forge1201` 将相同功能语义移植至 **Minecraft 1.20.1 Forge**，
+保留新版界面布局和按钮素材。
 
 | 组件 | 本项目配置版本 | 要求 |
 |---|---|---|
@@ -140,6 +141,20 @@ PP2MP 样板用于处理配方。
 | GuideMe | `21.1.16` | 可选客户端指南；元数据允许 `21.1.16+` |
 | JEI | `19.27.0.335` | 可选配方查看器联动 |
 
+Forge 模块对齐 [ATM9 1.1.1](https://www.curseforge.com/minecraft/modpacks/all-the-mods-9/files/7097953)：
+
+| 组件 | Forge 1.20.1 版本 |
+|---|---|
+| Forge | `47.4.0` |
+| Applied Energistics 2 | `15.4.9` |
+| JEI | `15.20.0.116`，可选 |
+| Jade | `11.13.2`，可选；依赖坐标版本为 `11.13.2+forge` |
+| GuideMe | `20.1.13`，AE2 的必需依赖 |
+| Java | 游戏使用 `17`；仓库 Gradle Wrapper 使用 JDK 21 启动 |
+
+两个平台分别构建。1.20.1 使用 Forge 能力和 NBT 实现对应的资源交互、持久化和菜单行为；
+不支持在不同 Minecraft 版本之间直接迁移世界或物品 NBT。
+
 以上版本来自当前构建配置，不代表已验证允许范围内的全部依赖版本。
 请在客户端和服务端安装本模组、AE2 及其必需依赖，按需添加客户端联动模组。
 
@@ -149,25 +164,36 @@ PP2MP 样板用于处理配方。
 `shared` 模块使用 Java 8 工具链，项目已配置由 Gradle 获取所需工具链；首次构建需要联网下载依赖。
 
 ```powershell
-# Windows PowerShell：构建两个模块并运行测试
+# Windows PowerShell：构建所有模块并运行测试
 .\gradlew.bat buildAll
 
 # 仅运行单元测试
-.\gradlew.bat :shared:test :neoforge1211:test
+.\gradlew.bat :shared:test :neoforge1211:test :forge1201:test
 
 # 启动开发客户端
 .\gradlew.bat :neoforge1211:runClient
+.\gradlew.bat :forge1201:runClient
 ```
+
+在 IntelliJ IDEA 中刷新 Gradle 项目后，从右侧 Gradle 面板执行
+`forge1201 > Tasks > ForgeGradle runs > genIntellijRuns`，即可在运行配置选择器中看到
+`forge1201 runClient` 和 `forge1201 runServer`。两者使用 Forge 模块的 Java 17 SDK，并在启动前准备资源和映射。
+生成配置时必须使用与 IDEA 相同的 Gradle 用户目录；若从命令行生成且 IDEA 使用非默认目录，需通过
+`--gradle-user-home` 指定同一目录，否则混用缓存中的 JAR 路径可能导致 Forge 模块重复加载。
+修改启动设置或 Gradle 用户目录后，需重新执行生成任务。
 
 Linux 或 macOS 使用 `./gradlew` 替代 `.\gradlew.bat`。
 
-模组产物为 `neoforge1211/build/libs/ae2-batchcraft-1.21.1-2.0.2-neoforge.jar`，
-其中已包含公共模块代码，无需另行安装 `shared` 模块的 JAR。
+模组产物分别为 `neoforge1211/build/libs/ae2-batchcraft-1.21.1-2.0.2-neoforge.jar` 和
+`forge1201/build/libs/ae2-batchcraft-1.20.1-2.0.2-forge.jar`，均已包含公共模块代码，按加载器选择安装。
+Forge 回归测试会启动开发客户端，等待注册表和模型资源加载后执行，因此需要图形环境；
+JUnit 报告位于 `forge1201/build/test-results/forgeTests/summary.txt`。
 
 | 目录 | 内容 |
 |---|---|
 | `shared/` | 不依赖平台 API 的 Java 8 公共代码 |
 | `neoforge1211/` | Minecraft 1.21.1 NeoForge 实现、资源、指南和测试 |
+| `forge1201/` | Minecraft 1.20.1 Forge 实现、资源、指南和客户端回归测试 |
 
 ## 许可
 

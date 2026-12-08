@@ -1,0 +1,44 @@
+BatchCraft IO Port
+
+Ae2bcIoPortBlockEntity adapts the storage-cell transfer algorithm of Applied
+Energistics 2, appeng.blockentity.storage.IOPortBlockEntity (19.2.17).
+Copyright (c) 2013 - 2014, AlgorithmX2, All rights reserved.
+
+Source: https://github.com/AppliedEnergistics/Applied-Energistics-2
+License: GNU Lesser General Public License, version 3 or any later version.
+See LGPL-3.0.txt and GPL-3.0.txt in this directory.
+
+Changes: independent block and menu, five upgrade slots, higher operation
+budget, configurable completed-cell routing, explicit redstone gating,
+retry while destinations are blocked, and explicit inventory persistence.
+
+The adapted implementation remains available under LGPL-3.0-or-later,
+without any warranty, including merchantability or fitness for a purpose.
+
+Forge 1.20.1 compatibility also includes an adaptation of AE2 15.4.9's
+MenuTypeBuilder in Ae2bcMenuTypeBuilder. The GUI compatibility implementation
+adapts AE2 19.2.17's button, tab, checkbox, toolbar, upgrade-panel, processing-panel
+and slot-highlight rendering to Minecraft 1.20.1's rendering API, together with
+the number-entry widget's modifier-key labels and step calculations.
+The unmodified AE2 19.2.17 GUI textures are distributed under
+assets/ae2_batchcraft/textures/gui/modern/ (background, states, pattern,
+pattern_modes, extra_panels, text_field, toolbox, priority, craft_amt,
+terminal, cpu_selector, craftingreport, craftingcpu, craft_error, checkbox,
+buttons, scrollbars, and left toolbar background), along with the IO Port
+bottom texture. The right toolbar background is the modified AE2 texture
+used by the BatchCraft 1.21.1 implementation.
+The corresponding screen styles and their includes are distributed under
+assets/ae2/screens/ae2_batchcraft/modern/ with relative references retained.
+Rendering changes apply only to BatchCraft screens and their configuration
+sub-screens; the original AE2 resources are not replaced globally.
+These adaptations and assets retain the same LGPL-3.0-or-later license.
+
+The P2P part appearance also adapts AE2 19.2.17's placed and item tunnel
+models, status lights, frequency-indicator positions, and color palette.
+Models are distributed under models/part/p2p/modern/ and
+models/item/p2p_tunnel_base.json in the ae2_batchcraft namespace, with
+unmodified textures under textures/modern/. Texture references are local,
+NeoForge face-light definitions use Forge's equivalent forge_data format,
+and status-light tint indices select the modern palette without changing
+the original AE2 cable or P2P appearance. These adaptations and assets
+retain the same LGPL-3.0-or-later license.
