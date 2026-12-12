@@ -245,7 +245,6 @@
   "gui.ae2_batchcraft.io_port.side.bottom": "底面",
   "gui.ae2_batchcraft.io_port.side.left": "左面",
   "gui.ae2_batchcraft.io_port.side.right": "右面",
-  "config.jade.plugin_ae2_batchcraft.fake_crafting_converter_frequency": "假合成转换器频率",
   "tooltip.ae2_batchcraft.frequency": "频率：%s",
   "tooltip.ae2_batchcraft.unit_id": "单元ID：%s",
   "tooltip.ae2_batchcraft.unit.unbound": "未绑定",

@@ -26,21 +26,21 @@ side = "BOTH"
 [[dependencies.ae2_batchcraft]]
 modId = "ae2"
 mandatory = true
-versionRange = "[15.4.9,16.0.0)"
+versionRange = "[15.4.9,)"
 ordering = "AFTER"
 side = "BOTH"
 
 [[dependencies.ae2_batchcraft]]
 modId = "guideme"
 mandatory = false
-versionRange = "[20.1.13,20.1.14)"
+versionRange = "[20.1.13,)"
 ordering = "AFTER"
 side = "CLIENT"
 
 [[dependencies.ae2_batchcraft]]
-modId = "jade"
+modId = "jei"
 mandatory = false
-versionRange = "[11.13.2+forge]"
+versionRange = "[15.20.0.116,)"
 ordering = "AFTER"
 side = "CLIENT"
 

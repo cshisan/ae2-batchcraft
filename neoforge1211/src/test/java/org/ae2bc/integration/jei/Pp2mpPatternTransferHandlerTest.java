@@ -24,12 +24,13 @@ import org.mockito.Mockito;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
+import java.lang.reflect.Proxy;
 
 class Pp2mpPatternTransferHandlerTest {
     private static IRecipeSlotsView slots(List<IRecipeSlotView> inputs) {
         IRecipeSlotsView slots = Mockito.mock(IRecipeSlotsView.class);
         IRecipeSlotView output = Pp2mpPatternTransferHandlerTest.slot(
-                new Ingredient<>(VanillaTypes.ITEM_STACK, new ItemStack(Items.GRAVEL, 3)));
+                Pp2mpPatternTransferHandlerTest.typedIngredient(VanillaTypes.ITEM_STACK, new ItemStack(Items.GRAVEL, 3)));
         Mockito.when(slots.getSlotViews(RecipeIngredientRole.INPUT)).thenReturn(inputs);
         Mockito.when(slots.getSlotViews(RecipeIngredientRole.OUTPUT)).thenReturn(List.of(output));
         return slots;
@@ -55,10 +56,10 @@ class Pp2mpPatternTransferHandlerTest {
         List<IRecipeSlotView> inputs = new ArrayList<>();
         for (int slot = 0; slot < 12; slot++) {
             inputs.add(Pp2mpPatternTransferHandlerTest.slot(
-                    new Ingredient<>(VanillaTypes.ITEM_STACK, new ItemStack(Items.STONE, 2))));
+                    Pp2mpPatternTransferHandlerTest.typedIngredient(VanillaTypes.ITEM_STACK, new ItemStack(Items.STONE, 2))));
         }
         inputs.add(Pp2mpPatternTransferHandlerTest.slot(
-                new Ingredient<>(NeoForgeTypes.FLUID_STACK, new FluidStack(Fluids.WATER, 1000))));
+                Pp2mpPatternTransferHandlerTest.typedIngredient(NeoForgeTypes.FLUID_STACK, new FluidStack(Fluids.WATER, 1000))));
         Pp2mpPatternTransferHandler.ProcessingRecipe plan = this.prepare(inputs, Map.of(), 2, 1);
         Assertions.assertNull(plan.errorKey());
         Assertions.assertEquals(List.of(new GenericStack(AEItemKey.of(Items.STONE), 24),
@@ -69,8 +70,8 @@ class Pp2mpPatternTransferHandlerTest {
     @Test
     void choosesPreferredInputWithoutCombiningAlternativeIngredients() {
         IRecipeSlotView alternatives = Pp2mpPatternTransferHandlerTest.slot(
-                new Ingredient<>(VanillaTypes.ITEM_STACK, new ItemStack(Items.STONE, 2)),
-                new Ingredient<>(VanillaTypes.ITEM_STACK, new ItemStack(Items.COBBLESTONE, 2)));
+                Pp2mpPatternTransferHandlerTest.typedIngredient(VanillaTypes.ITEM_STACK, new ItemStack(Items.STONE, 2)),
+                Pp2mpPatternTransferHandlerTest.typedIngredient(VanillaTypes.ITEM_STACK, new ItemStack(Items.COBBLESTONE, 2)));
         Pp2mpPatternTransferHandler.ProcessingRecipe plan = this.prepare(
                 List.of(alternatives), Map.of(AEItemKey.of(Items.COBBLESTONE), 5), 1, 1);
         Assertions.assertNull(plan.errorKey());
@@ -79,10 +80,10 @@ class Pp2mpPatternTransferHandlerTest {
 
     @Test
     void unsupportedResourceRejectsWholeRecipeInsteadOfDroppingOneSlot() {
-        Ingredient<String> unsupported = new Ingredient<>(() -> String.class, "unsupported");
+        ITypedIngredient<?> unsupported = Pp2mpPatternTransferHandlerTest.typedIngredient(() -> String.class, "unsupported");
         Pp2mpPatternTransferHandler.ProcessingRecipe plan = this.prepare(
                 List.of(Pp2mpPatternTransferHandlerTest.slot(
-                                new Ingredient<>(VanillaTypes.ITEM_STACK, new ItemStack(Items.STONE))),
+                                Pp2mpPatternTransferHandlerTest.typedIngredient(VanillaTypes.ITEM_STACK, new ItemStack(Items.STONE))),
                         Pp2mpPatternTransferHandlerTest.slot(unsupported)), Map.of(), 9, 3);
         Assertions.assertEquals("gui.ae2_batchcraft.pattern_transfer.unsupported", plan.errorKey());
         Assertions.assertTrue(plan.inputs().isEmpty());
@@ -92,9 +93,9 @@ class Pp2mpPatternTransferHandlerTest {
     @Test
     void rejectsOverflowAndExcessSlotsWithoutReturningPartialRecipe() {
         List<IRecipeSlotView> inputs = List.of(Pp2mpPatternTransferHandlerTest.slot(
-                        new Ingredient<>(VanillaTypes.ITEM_STACK, new ItemStack(Items.STONE))),
+                        Pp2mpPatternTransferHandlerTest.typedIngredient(VanillaTypes.ITEM_STACK, new ItemStack(Items.STONE))),
                 Pp2mpPatternTransferHandlerTest.slot(
-                        new Ingredient<>(VanillaTypes.ITEM_STACK, new ItemStack(Items.COBBLESTONE))));
+                        Pp2mpPatternTransferHandlerTest.typedIngredient(VanillaTypes.ITEM_STACK, new ItemStack(Items.COBBLESTONE))));
         Assertions.assertEquals("gui.ae2_batchcraft.pattern_transfer.too_large",
                 this.prepare(inputs, Map.of(), 1, 1).errorKey());
         Assertions.assertEquals("gui.ae2_batchcraft.pattern_transfer.too_large",
@@ -110,7 +111,7 @@ class Pp2mpPatternTransferHandlerTest {
     @Test
     void inspectionDoesNotConsumeCarriedOrRecipeItems() {
         ItemStack stack = new ItemStack(Items.STONE, 32);
-        IRecipeSlotView slot = Pp2mpPatternTransferHandlerTest.slot(new Ingredient<>(VanillaTypes.ITEM_STACK, stack));
+        IRecipeSlotView slot = Pp2mpPatternTransferHandlerTest.slot(Pp2mpPatternTransferHandlerTest.typedIngredient(VanillaTypes.ITEM_STACK, stack));
         Assertions.assertNull(this.prepare(List.of(slot), Map.of(), 9, 3).errorKey());
         Assertions.assertEquals(32, stack.getCount());
     }
@@ -122,15 +123,18 @@ class Pp2mpPatternTransferHandlerTest {
                 Pp2mpPatternTransferHandler::convertStandardIngredient, priorities, inputSlots, outputSlots);
     }
 
-    private record Ingredient<T>(IIngredientType<T> type, T value) implements ITypedIngredient<T> {
-        @Override
-        public IIngredientType<T> getType() {
-            return this.type;
-        }
-
-        @Override
-        public T getIngredient() {
-            return this.value;
-        }
+    private static ITypedIngredient<?> typedIngredient(IIngredientType<?> type, Object ingredient) {
+        Object proxy = Proxy.newProxyInstance(
+                ITypedIngredient.class.getClassLoader(),
+                new Class<?>[]{ITypedIngredient.class},
+                (instance, method, arguments) -> switch (method.getName()) {
+                    case "getType" -> type;
+                    case "getIngredient" -> ingredient;
+                    case "toString" -> "TypedIngredient[" + type + ", " + ingredient + "]";
+                    case "hashCode" -> System.identityHashCode(instance);
+                    case "equals" -> instance == arguments[0];
+                    default -> throw new UnsupportedOperationException(method.toString());
+                });
+        return ITypedIngredient.class.cast(proxy);
     }
 }

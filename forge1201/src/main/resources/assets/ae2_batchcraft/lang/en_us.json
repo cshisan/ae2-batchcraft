@@ -245,7 +245,6 @@
   "gui.ae2_batchcraft.io_port.side.bottom": "Bottom",
   "gui.ae2_batchcraft.io_port.side.left": "Left",
   "gui.ae2_batchcraft.io_port.side.right": "Right",
-  "config.jade.plugin_ae2_batchcraft.fake_crafting_converter_frequency": "Fake Crafting Converter Frequency",
   "tooltip.ae2_batchcraft.frequency": "Frequency: %s",
   "tooltip.ae2_batchcraft.unit_id": "Unit ID: %s",
   "tooltip.ae2_batchcraft.unit.unbound": "unbound",
